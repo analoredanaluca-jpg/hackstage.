@@ -1,0 +1,145 @@
+﻿package com.example.scannermemelc
+
+import org.json.JSONArray
+import org.json.JSONException
+import org.json.JSONObject
+import java.io.DataInputStream
+import java.io.DataOutputStream
+import java.io.File
+import java.io.IOException
+import java.util.zip.ZipEntry
+import java.util.zip.ZipFile
+import java.util.zip.ZipOutputStream
+
+/** No retained ticket list. Read only the compressed bucket for the scanned key. */
+internal class TicketCache(private val file: File, private val server: String) {
+    private data class Header(val count: Int, val buckets: Int)
+
+    private fun ZipFile.header(): Header? {
+        val entry = getEntry("v1") ?: return null
+        return DataInputStream(getInputStream(entry)).use {
+            if (it.readUTF() != server) null else Header(it.readInt(), it.readInt()).also { h ->
+                if (h.buckets <= 0 || h.count < 0) throw IOException("Invalid cache header")
+            }
+        }
+    }
+
+    private fun <T> read(action: (ZipFile, Header) -> T?): T? = try {
+        ZipFile(file).use { zip -> zip.header()?.let { action(zip, it) } }
+    } catch (_: IOException) {
+        null // Missing or damaged files fall through to the live API.
+    }
+
+    fun count(): Int? = read { _, header -> header.count }
+
+    fun find(input: Lookup): ResultCard? = read { zip, header ->
+        fun match(key: String): ResultCard? {
+            val entry = zip.getEntry(bucket(key, header.buckets)) ?: return null
+            return DataInputStream(zip.getInputStream(entry).buffered()).use { data ->
+                val size = data.readInt()
+                var found: ResultCard? = null
+                for (i in 0 until size) {
+                    val candidate = data.readUTF()
+                    val status = data.readUTF()
+                    val name = data.readUTF()
+                    val id = data.readUTF()
+                    val tier = data.readUTF()
+                    if (candidate == key) {
+                        val decision = ScanStatus.entries.firstOrNull { it.name == status } ?: return@use null
+                        found = ResultCard(decision, TicketHolder(name, id, tier))
+                        break
+                    }
+                }
+                found
+            }
+        }
+        input.query?.let { match("T" + it.trim().uppercase()) }
+            ?: input.uid?.let { match("B" + it.uppercase()) }
+    }
+
+    private fun bucket(key: String, count: Int) = ((key.hashCode() and Int.MAX_VALUE) % count).toString()
+
+    // Download and compression happen outside the publication lock. An open reader
+    // can finish with the old file even while a replacement is being published.
+    fun refresh(download: () -> JSONArray): Boolean {
+        val revision = synchronized(lock) { generation }
+        val rows = download()
+        val bucketCount = 1 + rows.length() / 64
+        val groups = Array(bucketCount) { HashMap<String, ResultCard>() }
+        fun add(key: String, card: ResultCard) {
+            val old = groups[bucket(key, bucketCount).toInt()].put(key, card)
+            if (old != null && old != card) throw JSONException("Ambiguous ticket key")
+        }
+        for (i in 0 until rows.length()) {
+            val row = rows.getJSONObject(i)
+            val holder = row.toHolder()
+            val status = row.getString("status")
+            val age = row.getString("age_band")
+            val uid = row.optionalKey("wristband_uid")
+            val decision = when {
+                status != "PRECHECKED" || uid != null -> ScanStatus.Denied
+                age == "ADULT_18_PLUS" -> ScanStatus.Success
+                age != "MINOR_15_17" -> ScanStatus.Denied
+                row.optInt("guardian_verified") == 1 || row.optBoolean("guardian_verified") -> ScanStatus.Success
+                else -> ScanStatus.Guardian
+            }
+            val card = ResultCard(decision, holder)
+            for (key in listOfNotNull(holder.passId, row.optionalKey("ticket_code"), row.optionalKey("cei_ref"))) {
+                add("T" + key.trim().uppercase(), card)
+            }
+            if (uid != null) {
+                val active = status == "CHECKED_IN" && row.optString("band_state") == "ACTIVE"
+                add("B" + uid.uppercase(), ResultCard(if (active) ScanStatus.Active else ScanStatus.Denied, holder))
+            }
+        }
+        val temp = File.createTempFile("tickets-", ".tmp", file.parentFile)
+        try {
+            ZipOutputStream(temp.outputStream().buffered()).use { zip ->
+                val data = DataOutputStream(zip)
+                zip.putNextEntry(ZipEntry("v1"))
+                data.writeUTF(server)
+                data.writeInt(rows.length())
+                data.writeInt(bucketCount)
+                zip.closeEntry()
+                groups.forEachIndexed { index, entries ->
+                    if (entries.isEmpty()) return@forEachIndexed
+                    zip.putNextEntry(ZipEntry(index.toString()))
+                    data.writeInt(entries.size)
+                    for ((key, card) in entries) {
+                        val holder = requireNotNull(card.holder)
+                        data.writeUTF(key)
+                        data.writeUTF(card.status.name)
+                        data.writeUTF(holder.name)
+                        data.writeUTF(holder.passId)
+                        data.writeUTF(holder.ticketType)
+                    }
+                    zip.closeEntry()
+                }
+            }
+            return synchronized(lock) { revision == generation && temp.renameTo(file) }
+        } finally {
+            temp.delete()
+        }
+    }
+
+    fun clear(): Boolean = synchronized(lock) {
+        generation++
+        !file.exists() || file.delete()
+    }
+
+    companion object {
+        private val lock = Any()
+        private var generation = 0L
+    }
+}
+
+private fun JSONObject.optionalKey(key: String) =
+    if (isNull(key)) null else getString(key).trim().takeIf { it.isNotEmpty() }
+
+internal fun JSONObject.toHolder(): TicketHolder {
+    fun required(key: String): String {
+        if (isNull(key) || getString(key).isBlank()) throw JSONException("Missing $key")
+        return getString(key)
+    }
+    return TicketHolder(required("full_name"), required("pass_id"), required("tier"))
+}

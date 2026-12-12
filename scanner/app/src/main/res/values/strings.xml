@@ -1,0 +1,42 @@
+﻿<resources>
+    <string name="app_name">ScannerMemelc</string>
+    <string name="scan_ticket">Scanare bilet</string>
+    <string name="holder_name">Nume</string>
+    <string name="pass_id">ID</string>
+    <string name="nfc_waiting">În așteptarea unui tag NFC</string>
+    <string name="nfc_success">Bilet valid pentru asociere</string>
+    <string name="nfc_failure">E101 · Citire NFC eșuată</string>
+    <string name="nfc_disabled">E102 · Activați NFC din setări</string>
+    <string name="nfc_missing">E103 · NFC indisponibil pe acest dispozitiv</string>
+    <string name="ticket_type">Bilet</string>
+    <string name="next_ticket">Bilet următor</string>
+    <string name="loading">Se verifică…</string>
+    <string name="active">Brățară activă · Check-in efectuat</string>
+    <string name="guardian">E403 · Este necesară verificarea tutorelui</string>
+    <string name="denied">E409 · Bilet blocat sau deja asociat</string>
+    <string name="unknown">E404 · Bilet sau brățară necunoscută</string>
+    <string name="offline">E503 · Server indisponibil. Verifică adresa și conexiunea.</string>
+    <string name="invalid_response">E502 · Răspuns invalid de la server</string>
+    <string name="server">Setări dezvoltator</string>
+    <string name="manual">Cod manual</string>
+    <string name="query_hint">ID, cod bilet sau referință CEI</string>
+    <string name="save">Salvează</string>
+    <string name="check">Verifică</string>
+    <string name="cancel">Anulează</string>
+    <string name="address">Adresă API</string>
+    <string name="test_server">Testează conexiunea</string>
+    <string name="connected">Server conectat</string>
+    <string name="default_address">Adresă implicită</string>
+    <string name="server_error">E500 · Eroare la server</string>
+    <string name="sync_loading">Se sincronizează biletele…</string>
+    <string name="sync_ok">%1$d bilete salvate local</string>
+    <string name="sync_failure">E501 · Sincronizare eșuată · %1$d bilete salvate local</string>
+    <string name="clear_cache">Șterge cache-ul de bilete</string>
+    <string name="clear_message">Se șterg doar biletele salvate pe acest telefon. Până la reluarea sincronizării, verificările necesită conexiune la server.</string>
+    <string name="clear_confirm">Șterge</string>
+    <string name="clear_failed">Nu s-a putut șterge cache-ul.</string>
+    <string name="cache_paused">Cache gol · Sincronizare oprită</string>
+    <string name="cache_cleared">Cache șters. Sincronizarea se reia la repornirea aplicației sau manual.</string>
+    <string name="cache_resume">Reia sincronizarea</string>
+</resources>
+
