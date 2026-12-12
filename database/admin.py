@@ -3,8 +3,10 @@ import re
 import sqlite3
 from contextlib import closing
 from datetime import date
+from io import BytesIO
 from typing import Literal
 
+import qrcode
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field, StrictInt
 from starlette.concurrency import run_in_threadpool
@@ -278,6 +280,17 @@ def upload_fingerprint(pass_id: str, data: Fingerprint):
     except ValueError as exc:
         raise HTTPException(422, str(exc))
     return save_artifact(pass_id, "fingerprint", packed)
+
+
+@router.get("/tickets/{pass_id}/qr.png", response_class=Response)
+def ticket_qr(pass_id: str):
+    with closing(get_connection()) as conn:
+        row = conn.execute("SELECT ticket_code FROM tickets WHERE pass_id=?", (pass_id,)).fetchone()
+    if row is None:
+        raise HTTPException(404, "Ticket not found")
+    image = BytesIO()
+    qrcode.make(row["ticket_code"]).save(image, format="PNG")
+    return Response(image.getvalue(), media_type="image/png", headers={"Cache-Control": "no-store"})
 
 
 @router.get("/tickets/{pass_id}/{artifact}")

@@ -28,7 +28,7 @@ const statuses = { ...stages, BLOCKED:"Blocked", REFUNDED:"Refunded" };
 const tiers = { GA:"GA", VIP:"VIP", BACKSTAGE:"Backstage" };
 const dialog = $("dialog"), notice = $("#notice"), search = $("#query");
 const zone = "Europe/Bucharest";
-let tickets=[], sponsors=[], events=[], page="Tickets", offset=0, noticeTimer, photoURL;
+let tickets=[], sponsors=[], events=[], page="Tickets", offset=0, noticeTimer, photoURL, qrURL;
 const pageSize=10;
 
 function esc(value) {
@@ -182,6 +182,7 @@ $("#next").onclick=()=>{offset+=pageSize;render();};
 $("#refresh").onclick=run(refresh);
 
 function show(title,html) {
+  URL.revokeObjectURL(qrURL);
   $("h2").textContent=title;
   $("#detail").innerHTML=html;
   notice.hidden=true;
@@ -189,7 +190,7 @@ function show(title,html) {
   dialog.scrollTop=0;
 }
 $("#close").onclick=()=>dialog.close();
-dialog.onclose=()=>{URL.revokeObjectURL(photoURL);$("#detail").replaceChildren();};
+dialog.onclose=()=>{URL.revokeObjectURL(qrURL);URL.revokeObjectURL(photoURL);$("#detail").replaceChildren();};
 function formData(form) {
   const values=Object.fromEntries(new FormData(form));
   if(form.elements.guardian_verified) values.guardian_verified=form.elements.guardian_verified.checked;
@@ -316,6 +317,16 @@ function artifactControls(type,exists) {
 function ticketDetail(t,advance=false) {
   const base="/admin/tickets/"+encodeURIComponent(t.pass_id);
   show(t.pass_id,`
+    <div class="block">
+      <div class="line"><h3>Ticket QR</h3>
+        <button id="generateQR" class="secondary">Generate QR</button>
+      </div>
+      <div id="ticketQR" hidden>
+        <img alt="Ticket QR code">
+        <p>${esc(t.ticket_code)}</p>
+        <a download="${esc(t.pass_id)}.png">Download PNG</a>
+      </div>
+    </div>
     <form id="edit" autocomplete="off"></form>
     <div class="line block"><h3>Scans today · <span id="scans">${t.scans_today}</span></h3>
       <button id="validate" class="secondary">${icon("scan")}Record scan</button></div>
@@ -368,6 +379,16 @@ function ticketDetail(t,advance=false) {
     t=saved;
     showEdit();
     notify(`${t.full_name} · ${statuses[t.status]} saved.`);
+  });
+  $("#generateQR").onclick=run(async()=>{
+    const panel=$("#ticketQR");
+    const data=await request(base+"/qr.png","GET",null,true);
+    if(!panel.isConnected) return;
+    qrURL=URL.createObjectURL(data);
+    panel.querySelector("img").src=qrURL;
+    panel.querySelector("a").href=qrURL;
+    panel.hidden=false;
+    $("#generateQR").hidden=true;
   });
   $("#validate").onclick=run(async()=>{
     const r=await request("/api/validate","POST",{query:t.pass_id});

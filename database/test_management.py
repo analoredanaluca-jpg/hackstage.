@@ -38,6 +38,18 @@ class ManagementTest(unittest.TestCase):
     def ticket(self, key="PASS-0001"):
         return next(t for t in self.client.get("/api/tickets").json() if t["pass_id"] == key)
 
+    def test_ticket_qr(self):
+        before = self.ticket()
+        result = self.client.get("/admin/tickets/PASS-0001/qr.png")
+        self.assertEqual(result.status_code, 200)
+        self.assertEqual(result.headers["content-type"], "image/png")
+        self.assertEqual(result.headers["cache-control"], "no-store")
+        with Image.open(BytesIO(result.content)) as image:
+            self.assertEqual(image.format, "PNG")
+            image.verify()
+        self.assertEqual(self.ticket(), before)
+        self.assertEqual(self.client.get("/admin/tickets/missing/qr.png").status_code, 404)
+
     def test_dashboard_walk_up(self):
         c = self.client
         form = dict(full_name="  Alex Guest  ", dob="1999-01-02", status="REGISTERED")
