@@ -166,3 +166,8 @@ textarea{resize:vertical;font:13px Consolas,monospace}
   .stages label{font-size:12px}
   dialog{padding:19px}
 }
+
+#ticketQR { text-align:center; overflow-wrap:anywhere; }
+#ticketQR img { display:block; margin:12px auto; max-width:100%; image-rendering:pixelated; }
+#ticketQR a { color:inherit; text-decoration:underline; }
+#generateQR[hidden] { display:none; }
