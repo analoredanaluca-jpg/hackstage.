@@ -27,11 +27,11 @@ internal const val MAX_PORTRAIT_BYTES = 2 * 1024 * 1024
 private fun endpoint(base: String, path: String, key: String): HttpURLConnection? {
     val origin = URL(base)
     val url = URL(origin, path)
-    if (origin.protocol != "https" || url.protocol != "https" ||
-        url.host != origin.host || url.port != origin.port || url.userInfo != null
-    ) return null
+    if (url.host != origin.host || url.port != origin.port || url.userInfo != null) return null
     return (url.openConnection() as HttpURLConnection).apply {
-        setRequestProperty("X-Gate-Photo-Key", key)
+        if (key.isNotBlank()) {
+            setRequestProperty("X-Gate-Photo-Key", key)
+        }
         useCaches = false
         instanceFollowRedirects = false
         connectTimeout = 4000
@@ -116,7 +116,7 @@ internal fun PortraitReview(state: CheckInUiState, onMatch: () -> Unit, onCancel
     }
     var input by remember { mutableStateOf("") }
     var key by remember { mutableStateOf("") }
-    val path = destination?.takeIf { key.isNotEmpty() }
+    val path = destination
     val secure = state.apiBaseUrl.startsWith("https://", ignoreCase = true)
     var saving by remember { mutableStateOf(false) }
     var saved by remember { mutableStateOf<Boolean?>(null) }

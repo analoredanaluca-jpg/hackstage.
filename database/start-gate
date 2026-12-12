@@ -1,0 +1,74 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")"
+umask 077
+host=hackstage-gate.local
+python="$PWD/.venv/bin/python"
+
+wifi_address() {
+    ip -o -4 addr show dev "$1" scope global | awk 'NR == 1 {print $4}'
+}
+
+case ${1:-} in
+    --api)
+        export FESTIVAL_DB="$PWD/$2"
+        exec "$python" -m uvicorn api:app --host 127.0.0.1 --port 8000 --no-proxy-headers
+        ;;
+    --proxy)
+        address=$(wifi_address "$3")
+        [[ -n $address ]] || exit 1
+        avahi-publish -a -R "$host" "${address%/*}" &
+        publisher=$!
+        "$python" gate_proxy.py --interface "$address" --hostname "$host" --db "$2" &
+        proxy=$!
+        # systemd cleans up both children when either exits or DHCP changes.
+        while kill -0 "$publisher" "$proxy" && [[ $(wifi_address "$3") == "$address" ]]; do
+            sleep 5
+        done
+        exit 1
+        ;;
+esac
+
+db=${1:-central.db}
+device=${2:-wlan0}
+[[ $db =~ ^[a-zA-Z0-9_-]+\.db$ && -f $db && $device =~ ^[a-zA-Z0-9_.-]+$ ]] ||
+    { echo "Usage: $0 [existing-file.db] [wifi-interface]" >&2; exit 1; }
+for cmd in avahi-publish ip openssl systemctl curl; do command -v "$cmd" >/dev/null; done
+"$python" -c 'import fastapi, httpx, uvicorn'
+if ! systemctl --user is-active --quiet hackstage-api && [[ -n $(ss -H -ltn "sport = :8000") ]]; then
+    echo "Stop the existing API on port 8000 before switching to the services." >&2
+    exit 1
+fi
+units="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
+mkdir -p "$units"
+for role in api proxy; do
+    cat > "$units/hackstage-$role.service" <<UNIT
+[Unit]
+Description=Hackstage gate $role
+StartLimitIntervalSec=0
+[Service]
+ExecStart="$PWD/start-gate" --$role $db $device
+Restart=always
+RestartSec=5
+UMask=0077
+[Install]
+WantedBy=default.target
+UNIT
+done
+systemctl --user daemon-reload
+systemctl --user enable hackstage-{api,proxy}.service
+systemctl --user restart hackstage-{api,proxy}.service
+url="https://$host:8443"
+for attempt in {1..15}; do
+    sleep 1
+    address=$(wifi_address "$device") || continue
+    if [[ -n $address ]] && systemctl --user is-active --quiet hackstage-api &&
+       curl -fs --max-time 2 --noproxy '*' --cacert ".proxy/$host.pem" \
+           --resolve "$host:8443:${address%/*}" "$url/health" >/dev/null &&
+       systemctl --user is-active --quiet hackstage-proxy; then
+        echo "Dashboard http://127.0.0.1:8000  Scanners $url  Database $db"
+        exit 0
+    fi
+done
+echo 'Check journalctl --user -u hackstage-api -u hackstage-proxy -n 40' >&2
+exit 1

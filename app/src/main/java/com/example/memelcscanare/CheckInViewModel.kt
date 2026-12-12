@@ -2,6 +2,7 @@ package com.example.memelcscanare
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -144,6 +145,30 @@ class CheckInViewModel : ViewModel() {
         acceptIdentity(ceiResult)
     }
 
+    fun proceedNonNfcId() {
+        val current = _uiState.value
+        val mrz = current.mrzData
+        val docNumber = mrz?.documentNumber?.ifBlank { null }
+            ?: current.documentCheck?.number?.ifBlank { null }
+            ?: current.scannedQuery.ifBlank { null }
+
+        if (docNumber.isNullOrBlank()) {
+            _uiState.update { it.copy(errorMessage = "No document number available.") }
+            return
+        }
+
+        acceptIdentity(
+            CeiReadResult(
+                summary = "Non-NFC ID · $docNumber",
+                documentNumber = docNumber,
+                fullName = current.documentCheck?.name.orEmpty(),
+                dateOfBirth = mrz?.birthDate?.let { formatMrzDobToIso(it) }
+                    ?: current.documentCheck?.dob.orEmpty(),
+                nationality = ""
+            )
+        )
+    }
+
     fun startDocumentCheck() {
         _uiState.update { state ->
             if (state.state !in setOf(CheckInState.IDLE, CheckInState.ID_MRZ_SCAN, CheckInState.ID_CHIP_READ)) {
@@ -224,7 +249,7 @@ class CheckInViewModel : ViewModel() {
 
     private fun validateCurrentGuest(query: String) {
         val baseUrl = _uiState.value.apiBaseUrl
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             val result = GateApiClient.validate(
                 baseUrl = baseUrl,
                 query = query
@@ -232,9 +257,27 @@ class CheckInViewModel : ViewModel() {
             _uiState.update { current ->
                 if (current.state != CheckInState.DB_CHECK || current.scannedQuery != query) return@update current
                 if (result.allowed) {
+                    val ticket = result.ticket
+                    val updatedCei = current.ceiReadResult?.let { cei ->
+                        if (ticket != null) {
+                            cei.copy(
+                                fullName = cei.fullName.ifBlank { ticket.fullName },
+                                dateOfBirth = cei.dateOfBirth.ifBlank { ticket.dob }
+                            )
+                        } else cei
+                    } ?: ticket?.let { t ->
+                        CeiReadResult(
+                            summary = "ID · ${t.passId}",
+                            documentNumber = t.ceiRef.ifBlank { t.passId },
+                            fullName = t.fullName,
+                            dateOfBirth = t.dob,
+                            nationality = ""
+                        )
+                    }
                     current.copy(
                         state = CheckInState.PHOTO_REVIEW,
                         validateResult = result,
+                        ceiReadResult = updatedCei,
                         isLoading = false,
                         errorMessage = null
                     )
@@ -267,9 +310,22 @@ class CheckInViewModel : ViewModel() {
                             isHttpError = false
                         )
                         if (fallbackAllowed) {
+                            val updatedCei = current.ceiReadResult?.let { cei ->
+                                cei.copy(
+                                    fullName = cei.fullName.ifBlank { cachedMatch.fullName },
+                                    dateOfBirth = cei.dateOfBirth.ifBlank { cachedMatch.dob }
+                                )
+                            } ?: CeiReadResult(
+                                summary = "ID · ${cachedMatch.passId}",
+                                documentNumber = cachedMatch.ceiRef.ifBlank { cachedMatch.passId },
+                                fullName = cachedMatch.fullName,
+                                dateOfBirth = cachedMatch.dob,
+                                nationality = ""
+                            )
                             current.copy(
                                 state = CheckInState.PHOTO_REVIEW,
                                 validateResult = fallbackResult,
+                                ceiReadResult = updatedCei,
                                 isLoading = false,
                                 errorMessage = null
                             )

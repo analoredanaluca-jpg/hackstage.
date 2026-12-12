@@ -29,7 +29,7 @@ android {
         val cert = gateCert.inputStream().use {
             CertificateFactory.getInstance("X.509").generateCertificate(it)
         } as X509Certificate
-        cert.subjectAlternativeNames.first { it.first() == 7 }[1] as String
+        cert.subjectAlternativeNames.first { it.first() == 7 || it.first() == 2 }[1] as String
     } else null
     if (gate.resolve("AndroidManifest.xml").isFile) {
         sourceSets.getByName("debug") {

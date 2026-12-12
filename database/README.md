@@ -122,3 +122,25 @@ Use the server's own Wi-Fi address and subnet. The proxy listens on HTTPS port 8
 Build the Android debug APK **after** starting the proxy. The build uses the generated public certificate for this IP only. Release builds use platform trust. The app selects the generated URL the first time it sees that endpoint. At photo review, enter the local key from `.proxy/photo-key.txt`, tap **Load**, compare the attendee with the images and select **Match confirmed · Save ID photo for future visits**. Saving replaces the ticket's reference thumbnail. Skipping the save leaves the previous image unchanged.
 
 Keep the private key and access key on the server and out of Git. The generated certificate lasts 90 days. To rotate it, stop the proxy, move the IP-specific .pem and .key files outside the workspace into private storage, restart and rebuild the APK. For a new Wi-Fi IP rerun the command with the new interface and rebuild. Run `python -m unittest test_gate_proxy` in a fresh process for the isolated gate upload test.
+
+## Persistent Linux gate
+
+From the repository root, stop the old foreground API and run
+`./database/start-gate central.db wlan0`. Use `demo.db` instead for sample data.
+Requires the database virtualenv above, OpenSSL, curl, iproute2, systemd user services,
+avahi-utils and a running Avahi daemon. The command installs and restarts two user
+units, checks HTTPS and preserves the existing database. Open http://127.0.0.1:8000
+locally. The units restart on failure and at login. To start at boot without login,
+enable lingering with `loginctl enable-linger "$USER"`. Keep the machine awake.
+
+Build and install the debug app after first startup. Both modes use
+https://hackstage-gate.local:8443 via multicast DNS on the same trusted Wi-Fi.
+Allow local network access. The network must allow client traffic and mDNS, and
+the phone must support .local resolution. Use one gate per LAN. DHCP changes
+restart the proxy automatically. The local certificate lasts 90 days. To renew,
+stop the services, move the hackstage-gate.local certificate and key out of
+.proxy, rerun setup and reinstall the rebuilt debug app. Release builds do not
+include this certificate. The scanner endpoints are for private demo use only.
+
+Check logs with `journalctl --user -u hackstage-api -u hackstage-proxy -n 40`.
+Stop and disable with `systemctl --user disable --now hackstage-{proxy,api}.service`.

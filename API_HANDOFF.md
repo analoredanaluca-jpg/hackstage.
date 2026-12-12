@@ -106,3 +106,40 @@ Manual entry always validates a ticket. Test a UID with the band request above o
 
 The current scanner never calls `POST /api/bind`. That endpoint associates a physical wristband UID with a pass, marks it checked in, logs the event and returns an `nfc_payload` to write onto the tag. Treat binding as a separate, explicitly authorized workflow. Before implementing it, plan recovery for a successful database update followed by a failed NFC write. Keep guardian verification intact. Use the read-only examples above for connectivity tests.
 
+
+## AI handoff — read brand visits from NFC (v1)
+
+In QuestsApp, read the whole NDEF message on a physical tap. Use Android
+Ndef.get(tag), connect and read ndefMessage on Dispatchers.IO, then close.
+Keep the existing first Text ticket record and its signature unchanged.
+Verify the ticket and physical UID separately. A failed read is unknown, never
+a reason to clear existing visits. Inspect every record for the exact MIME below.
+
+```kotlin
+fun visitedBits(message: android.nfc.NdefMessage): Set<Int> {
+    val matches = message.records.filter {
+        it.toMimeType() == "application/vnd.hackstage.brands-v1"
+    }
+    require(matches.size <= 1)
+    val bytes = matches.firstOrNull()?.payload ?: return emptySet()
+    require(bytes.size == 8)
+    val mask = java.nio.ByteBuffer.wrap(bytes).long
+    require(mask >= 0)
+    return (0..62).filterTo(mutableSetOf()) { mask and (1L shl it) != 0L }
+}
+```
+
+The payload is exactly eight binary bytes, big endian. Bit 63 is reserved.
+Hex 0000000000000021 means sponsor bits 0 and 5. No record on a valid
+legacy ticket means no on-card stamps. Reject duplicate or malformed records.
+Use the event's sponsor bit mapping from the dashboard (local GET /admin/sponsors,
+fields bit and name). Provision this mapping separately for phones. Never use
+list position or quest ID. Freeze the mapping while cards circulate because
+deleted sponsor bits can be reassigned. Deduplicate by event, pass and bit.
+There is no timestamp or repeat count. Treat these unsigned, editable bits
+as hints only. Verify rewards against trusted server data before granting them.
+
+To stamp a card, open Wristband scanner → Brand scans, enter the sponsor bit,
+enable writing, then hold each bound band until verification. Close to return
+to read-only scanning. This is offline and does not update the database.
+Issuing a ticket writes a fresh NDEF message, so stamp after issuance.

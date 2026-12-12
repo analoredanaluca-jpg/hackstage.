@@ -247,6 +247,7 @@ class MainActivity : ComponentActivity() {
                             nfcRetryTrigger++
                             ceiStatus = "Restarting NFC with the same MRZ…"
                         },
+                        onProceedNonNfc = viewModel::proceedNonNfcId,
                         modifier = Modifier.padding(innerPadding)
                     )
                 }

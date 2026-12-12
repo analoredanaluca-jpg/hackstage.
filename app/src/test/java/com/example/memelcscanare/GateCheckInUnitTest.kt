@@ -89,4 +89,16 @@ class GateCheckInUnitTest {
         assertEquals(CheckInState.IDLE, vm.uiState.value.state)
         assertEquals("http://192.168.1.50:8000", vm.uiState.value.apiBaseUrl)
     }
+
+    @Test
+    fun viewModel_nonNfcProceedQueriesDataAndTransitionsToDbCheck() {
+        val vm = CheckInViewModel()
+        vm.startIdMrzScan()
+        vm.onMrzCaptured(MrzData("PASS-0001", "900115", "300101"))
+        vm.proceedNonNfcId()
+        assertEquals("PASS-0001", vm.uiState.value.scannedQuery)
+        assertNotNull(vm.uiState.value.ceiReadResult)
+        assertEquals("PASS-0001", vm.uiState.value.ceiReadResult?.documentNumber)
+        assertEquals(CheckInState.DB_CHECK, vm.uiState.value.state)
+    }
 }

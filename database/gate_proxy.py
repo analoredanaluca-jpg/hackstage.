@@ -24,11 +24,12 @@ def prepare(ip):
             f.write(secrets.token_urlsafe(18))
     cert = LOCAL / f"{ip}.pem"
     private = LOCAL / f"{ip}.key"
+    san = "DNS" if ip.endswith(".local") else "IP"
     if not cert.exists():
         subprocess.run([
             "openssl", "req", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1",
             "-nodes", "-x509", "-days", "90", "-subj", f"/CN={ip}",
-            "-addext", f"subjectAltName=IP:{ip}", "-addext", "extendedKeyUsage=serverAuth",
+            "-addext", f"subjectAltName={san}:{ip}", "-addext", "extendedKeyUsage=serverAuth",
             "-addext", "basicConstraints=critical,CA:FALSE", "-keyout", str(private),
             "-out", str(cert)
         ], check=True)
@@ -98,12 +99,15 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--interface", required=True, type=ipaddress.IPv4Interface)
     parser.add_argument("--db", required=True, type=Path)
+    parser.add_argument("--hostname", type=lambda name: name.lower())
     args = parser.parse_args()
+    if args.hostname and not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,61}[a-z0-9]\.local", args.hostname):
+        parser.error("Expected a single host label under .local")
     if not args.db.is_file() or not args.interface.ip.is_private or args.interface.network.prefixlen < 16:
         parser.error("Provide the live database file and private LAN address with subnet prefix")
     os.umask(0o077)
     ip = str(args.interface.ip)
-    cert, private, key = prepare(ip)
+    cert, private, key = prepare(args.hostname or ip)
     os.environ["FESTIVAL_DB"] = str(args.db.resolve())
     os.environ["FESTIVAL_PHOTO_KEY"] = key.read_text().strip()
     uvicorn.run(gateway(args.interface.network), host=ip, port=8443, proxy_headers=False,

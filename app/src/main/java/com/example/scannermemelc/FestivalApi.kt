@@ -14,7 +14,7 @@ import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URL
 
-internal const val DEFAULT_SERVER = "http://10.59.92.224:8000"
+internal val DEFAULT_SERVER = BuildConfig.GATE_URL.ifBlank { "http://10.59.92.224:8000" }
 
 internal fun validServer(value: String): Boolean = runCatching {
     val uri = URI(value)

@@ -197,6 +197,11 @@ class MainActivity : ComponentActivity() {
 
     private var idleStatus = ScanStatus.Waiting
     private var scanTone: ToneGenerator? = null
+    private var brandOpen by mutableStateOf(false)
+    private var brandBit by mutableStateOf<Int?>(null)
+    private var brandResult by mutableStateOf("")
+    private var writing by mutableStateOf(false)
+
     private var reader: NfcAdapter.ReaderCallback? = null
 
     private val timer = Handler(Looper.getMainLooper())
@@ -267,6 +272,30 @@ class MainActivity : ComponentActivity() {
         }
         val callback = object : NfcAdapter.ReaderCallback {
             override fun onTagDiscovered(tag: Tag) {
+                runOnUiThread {
+                    if (reader !== this || writing) return@runOnUiThread
+                    if (brandOpen) {
+                        val bit = brandBit ?: return@runOnUiThread
+                        writing = true
+                        brandResult = "Hold steady…"
+                        lifecycleScope.launch {
+                            try {
+                                brandResult = withContext(Dispatchers.IO) {
+                                    try {
+                                        stamp(tag, bit)
+                                    } catch (e: Exception) {
+                                        "Failed: ${e.message ?: "Tap again"}"
+                                    }
+                                }
+                            } finally {
+                                writing = false
+                            }
+                        }
+                    } else scan(tag)
+                }
+            }
+
+            private fun scan(tag: Tag) {
                 val result = try {
                     readTag(tag)
                 } catch (_: SecurityException) {
@@ -291,6 +320,8 @@ class MainActivity : ComponentActivity() {
             reader = null
             adapter?.disableReaderMode(this)
         }
+        brandOpen = false
+        brandBit = null
         resetTicket()
         scanTone?.release()
         scanTone = null
@@ -312,7 +343,33 @@ class MainActivity : ComponentActivity() {
         setContent {
             ScannerMemelcTheme {
                 val scan = status.value
+                if (brandOpen) {
+                    var input by remember { mutableStateOf("") }
+                    val bit = input.toIntOrNull()?.takeIf { it in 0..62 }
+                    val close = { if (!writing) { brandOpen = false; brandBit = null } }
+                    androidx.compose.material3.AlertDialog(
+                        onDismissRequest = close,
+                        title = { Text(brandBit?.let { "Writing brand #$it" } ?: "Brand scans") },
+                        text = {
+                            if (brandBit == null) {
+                                androidx.compose.material3.OutlinedTextField(
+                                    value = input,
+                                    onValueChange = { input = it.filter(Char::isDigit).take(2) },
+                                    label = { Text("Sponsor bit (0–62)") }
+                                )
+                            } else Text("$brandResult\nTap a band to add this visit.")
+                        },
+                        confirmButton = {
+                            if (brandBit == null) Button(enabled = bit != null, onClick = {
+                                brandBit = bit
+                                brandResult = "Ready"
+                            }) { Text("Enable writing") }
+                        },
+                        dismissButton = { Button(enabled = !writing, onClick = close) { Text("Close") } }
+                    )
+                }
                 TicketScreen(
+                    onBrand = { resetTicket(); brandOpen = true },
                     holder = ticket.value,
                     syncLabel = when (online) {
                         true -> "Online · "
@@ -359,6 +416,7 @@ fun TicketScreen(
     onSave: (String) -> Unit = {},
     onQuery: (String) -> Unit = {},
     photo: Painter? = null,
+    onBrand: () -> Unit = {},
     status: ScanStatus = ScanStatus.Waiting
 ) {
     var dialog by remember { mutableStateOf<ScannerDialog?>(null) }
@@ -423,6 +481,7 @@ fun TicketScreen(
                 dialog = ScannerDialog.Settings
             }
         }
+        Button(onClick = onBrand) { Text("Brand scans") }
         ManualButton { dialog = ScannerDialog.Manual }
         Button(
             onClick = onNextTicket,

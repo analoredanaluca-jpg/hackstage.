@@ -70,6 +70,7 @@ fun CheckInScreen(
     onRetryDbCheck: () -> Unit,
     onCosignGuardian: () -> Unit,
     onRetryNfc: () -> Unit,
+    onProceedNonNfc: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     Column(
@@ -233,6 +234,7 @@ fun CheckInScreen(
                     status = ceiStatus,
                     onRescan = onStartIdMrzScan,
                     onManualCheck = onStartDocumentCheck,
+                    onProceedNonNfc = onProceedNonNfc,
                     onCancel = onResetToIdle,
                     onRetryNfc = onRetryNfc
                 )
@@ -444,6 +446,7 @@ private fun CeiNfcContent(
     status: String,
     onRescan: () -> Unit,
     onManualCheck: () -> Unit,
+    onProceedNonNfc: () -> Unit,
     onCancel: () -> Unit,
     onRetryNfc: () -> Unit
 ) {
@@ -472,6 +475,14 @@ private fun CeiNfcContent(
                 style = MaterialTheme.typography.bodyMedium
             )
             Text(status, style = MaterialTheme.typography.titleSmall)
+            Button(
+                onClick = onProceedNonNfc,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Icon(Icons.Default.Badge, contentDescription = null)
+                Spacer(modifier = Modifier.size(8.dp))
+                Text("Non-NFC ID (Pull Data & Photo)")
+            }
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -490,7 +501,7 @@ private fun CeiNfcContent(
                 OutlinedButton(onClick = onCancel, modifier = Modifier.weight(1f)) {
                     Text("Cancel")
                 }
-                Button(onClick = onManualCheck, modifier = Modifier.weight(1f)) {
+                OutlinedButton(onClick = onManualCheck, modifier = Modifier.weight(1f)) {
                     Text("Check manually")
                 }
             }
