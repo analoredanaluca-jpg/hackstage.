@@ -1,6 +1,6 @@
 ﻿# Festival ticket scanner
 
-Open this directory in Android Studio. Check-in is the home screen. Choose **Wristband scanner** to enter read-only scanner mode. Android Back returns to check-in. Both screens share one API URL. The scanner checks a compressed local cache first and queries the API on a miss.
+Open the repository root in Android Studio. Check-in is the home screen. Choose **Wristband scanner** to enter read-only scanner mode. Android Back returns to check-in. Both screens share one API URL. The scanner checks a compressed local cache first and queries the API on a miss.
 
 ## Run
 
