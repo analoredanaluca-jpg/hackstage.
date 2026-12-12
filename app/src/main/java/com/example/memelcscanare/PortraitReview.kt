@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.content.Context
 import dev.keiji.jp2k.Config
 import dev.keiji.jp2k.Jp2kDecoder
+import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.MediaType.Companion.toMediaType
@@ -32,8 +33,8 @@ internal data class Photos(
     val failed: Boolean = false
 )
 
-private fun fetchPhoto(request: Request): ByteArray? {
-    executeGate(request).use { response ->
+private fun fetchPhoto(request: Request, client: OkHttpClient): ByteArray? {
+    executeGate(request, client = client).use { response ->
         if (response.code == 404) return null
         if (!response.isSuccessful) throw PhotoError(response.code)
         val body = response.body ?: throw IOException()
@@ -64,7 +65,8 @@ internal suspend fun loadPhotos(
     server: String,
     passId: String,
     chipData: ByteArray? = null,
-    mayStore: Boolean = false
+    mayStore: Boolean = false,
+    client: OkHttpClient = gateClient
 ): Photos = withContext(Dispatchers.IO) {
     val chip = try {
         chipData?.let { decodePortrait(context, it, true) }
@@ -84,11 +86,11 @@ internal suspend fun loadPhotos(
     try {
         val request = Request.Builder().url("$base/api/tickets/$passId/photo")
             .header("Cache-Control", "no-store").build()
-        var bytes = fetchPhoto(request)
+        var bytes = fetchPhoto(request, client)
         var saved = false
         if (bytes == null && chip != null && mayStore) {
             savePhoto(request, chip)
-            bytes = fetchPhoto(request) ?: return@withContext failure("Could not verify the saved thumbnail.")
+            bytes = fetchPhoto(request, client) ?: return@withContext failure("Could not verify the saved thumbnail.")
             saved = true
         }
         if (bytes == null) {

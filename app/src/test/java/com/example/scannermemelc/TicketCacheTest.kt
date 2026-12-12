@@ -56,6 +56,7 @@ class TicketCacheTest {
         server.stop(0)
         executor.shutdownNow()
         cacheFile.delete()
+        java.io.File(cacheFile.path + ".pending").deleteRecursively()
     }
 
     @Test fun firstScanCompletesWhileEmptyCacheIsStillDownloading() = runBlocking {
@@ -104,6 +105,58 @@ class TicketCacheTest {
         assertEquals(4, api.scan(Lookup("PASS-1")) {}.scansToday)
         assertEquals(4, scans.map { it.getString("scan_id") }.distinct().size)
         assertEquals(List(4) { "PASS-1" }, scans.map { it.getString("query") })
+    }
+
+    @Test fun offlineBandSurvivesRestartAndReplaysOnlyToOriginalServer() = runBlocking {
+        rows = rows.replace("\"wristband_uid\":null", "\"wristband_uid\":\"A1\",\"band_state\":\"ACTIVE\"")
+            .replace("PRECHECKED", "CHECKED_IN")
+        assertTrue(api.sync())
+        val result = api.scan(Lookup(uid = "A1"), offline = true) { fail("Unexpected retry") }
+        assertEquals(ScanStatus.Active, result.status)
+        assertTrue(result.queued)
+        assertTrue(scans.isEmpty())
+        assertTrue(api.clearCache())
+        assertEquals(0, FestivalApi("https://other.local", cacheFile).pendingCount)
+        val restarted = FestivalApi(api.server, cacheFile)
+        assertEquals(1, restarted.pendingCount)
+        reply = 503
+        restarted.flushPending()
+        assertEquals(1, restarted.pendingCount)
+        reply = 200
+        restarted.flushPending()
+        restarted.flushPending()
+        assertEquals(0, restarted.pendingCount)
+        assertEquals(2, scans.size)
+        assertEquals(1, scans.map { it.getString("scan_id") }.distinct().size)
+        assertEquals(1, scans.map { it.getLong("scanned_at") }.distinct().size)
+    }
+
+    @Test fun rejectedReceiptsWaitForExplicitRetry() = runBlocking {
+        assertTrue(api.sync())
+        api.scan(Lookup("GA-1"), offline = true) {}
+        reply = 404
+        api.flushPending()
+        api.flushPending()
+        assertEquals(1, scans.size)
+        assertEquals(1, api.rejectedCount)
+        assertEquals(0, api.pendingCount)
+        api.retryRejected()
+        reply = 200
+        api.flushPending()
+        assertEquals(0, api.rejectedCount)
+        assertEquals(0, api.pendingCount)
+        assertEquals(scans.first().getString("scan_id"), scans.last().getString("scan_id"))
+    }
+
+    @Test fun failedCachedCountRetriesWithOriginalId() = runBlocking {
+        assertTrue(api.sync())
+        reply = 503
+        assertTrue(api.scan(Lookup("GA-1")) {}.queued)
+        assertEquals(1, api.pendingCount)
+        reply = 200
+        api.flushPending()
+        assertEquals(0, api.pendingCount)
+        assertEquals(scans.first().getString("scan_id"), scans.last().getString("scan_id"))
     }
 
     @Test fun connectionFailureRetriesAreBounded() = runBlocking {

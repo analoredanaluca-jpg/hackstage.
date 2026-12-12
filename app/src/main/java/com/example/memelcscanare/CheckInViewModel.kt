@@ -17,6 +17,37 @@ class CheckInViewModel : ViewModel() {
     val uiState: StateFlow<CheckInUiState> = _uiState.asStateFlow()
 
     private var autoResetJob: Job? = null
+    private val history = ArrayDeque<CheckInUiState>()
+
+    // Keep only user-driven steps. Never restore an in-flight API request.
+    private fun advance(next: (CheckInUiState) -> CheckInUiState) {
+        while (true) {
+            val current = _uiState.value
+            val target = next(current)
+            if (_uiState.compareAndSet(current, target)) {
+                if (current.state != CheckInState.IDLE && current.state != target.state) {
+                    history.addLast(current)
+                }
+                return
+            }
+        }
+    }
+
+    fun goBack() {
+        val previous = history.removeLastOrNull()
+        if (previous == null) {
+            resetToIdle()
+            return
+        }
+        _uiState.update { current ->
+            previous.copy(
+                apiBaseUrl = current.apiBaseUrl,
+                cachedTickets = current.cachedTickets,
+                precheckedTickets = current.precheckedTickets,
+                isLoadingTickets = current.isLoadingTickets
+            )
+        }
+    }
 
     fun updateApiBaseUrl(url: String) {
         _uiState.update { it.copy(apiBaseUrl = url, apiHealthy = null, apiHealthDetail = null, cachedTickets = emptyList(), precheckedTickets = emptyList()) }
@@ -34,6 +65,7 @@ class CheckInViewModel : ViewModel() {
     }
 
     fun resetToIdle() {
+        history.clear()
         autoResetJob?.cancel()
         _uiState.update { current ->
             CheckInUiState(
@@ -111,7 +143,7 @@ class CheckInViewModel : ViewModel() {
             _uiState.update { it.copy(errorMessage = "Enter or select a pass_id, ticket_code, or cei_ref.") }
             return
         }
-        _uiState.update {
+        advance {
             it.copy(
                 state = CheckInState.DB_CHECK,
                 scannedQuery = trimmed,
@@ -124,7 +156,7 @@ class CheckInViewModel : ViewModel() {
 
     fun onMrzCaptured(mrzData: MrzData) {
         if (_uiState.value.state != CheckInState.ID_MRZ_SCAN) return
-        _uiState.update {
+        advance {
             it.copy(
                 state = CheckInState.ID_CHIP_READ,
                 mrzData = mrzData,
@@ -172,9 +204,9 @@ class CheckInViewModel : ViewModel() {
     }
 
     fun startDocumentCheck() {
-        _uiState.update { state ->
+        advance { state ->
             if (state.state !in setOf(CheckInState.IDLE, CheckInState.ID_MRZ_SCAN, CheckInState.ID_CHIP_READ)) {
-                return@update state
+                return@advance state
             }
             state.copy(
                 state = CheckInState.DOCUMENT_CHECK,
@@ -211,11 +243,11 @@ class CheckInViewModel : ViewModel() {
 
     private fun acceptIdentity(ceiResult: CeiReadResult) {
         if (_uiState.value.regTicketCode.isNotBlank()) {
-            _uiState.update { it.withRegistrationId(ceiResult) }
+            advance { it.withRegistrationId(ceiResult) }
             return
         }
         val query = ceiResult.documentNumber.ifBlank { _uiState.value.scannedQuery }
-        _uiState.update {
+        advance {
             it.copy(
                 state = CheckInState.DB_CHECK,
                 ceiReadResult = ceiResult,
@@ -242,7 +274,7 @@ class CheckInViewModel : ViewModel() {
 
     fun cosignGuardian() {
         if (_uiState.value.validateResult?.needsGuardian != true) return
-        _uiState.update {
+        advance {
             it.copy(
                 state = CheckInState.PHOTO_REVIEW,
                 guardianOverride = true,
@@ -357,6 +389,7 @@ class CheckInViewModel : ViewModel() {
     }
 
     fun confirmPhotoMatch() {
+        history.clear()
         _uiState.update { it.afterPhotoMatch() }
     }
 
@@ -388,11 +421,11 @@ class CheckInViewModel : ViewModel() {
     }
 
     fun startRegisterTicket() {
-        _uiState.update { current ->
+        advance { current ->
             if (current.state != CheckInState.IDLE &&
                 !(current.state == CheckInState.DB_CHECK && !current.isLoading &&
                     current.validateResult?.canRegister == true)
-            ) return@update current
+            ) return@advance current
             current.copy(
                 state = CheckInState.TICKET_QR_SCAN,
                 regTicketCode = "",
@@ -405,8 +438,8 @@ class CheckInViewModel : ViewModel() {
     fun onTicketQrScanned(raw: String) {
         val code = raw.trim()
         if (code.isBlank()) return
-        _uiState.update { current ->
-            if (current.state != CheckInState.TICKET_QR_SCAN) return@update current
+        advance { current ->
+            if (current.state != CheckInState.TICKET_QR_SCAN) return@advance current
             val scanned = current.copy(regTicketCode = code)
             val id = current.ceiReadResult
             if (id == null) scanned.copy(state = CheckInState.ID_MRZ_SCAN)
@@ -466,6 +499,7 @@ class CheckInViewModel : ViewModel() {
                 _uiState.value.regTicketCode != current.regTicketCode
             ) return@launch
             if (result.ok) {
+                history.clear()
                 val query = result.ticket?.passId?.ifBlank { null } ?: current.regCeiRef
                 _uiState.update { it.copy(state = CheckInState.DB_CHECK, scannedQuery = query) }
                 validateCurrentGuest(query)

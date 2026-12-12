@@ -7,7 +7,7 @@ Open the repository root in Android Studio. Check-in is the home screen. Choose 
 1. Install Android SDK 37 and use the included Gradle wrapper. The minimum device API level is 24.
 2. Run the debug build on an Android device. Use **Cod manual** for testing without NFC hardware.
 3. Tap the gear, set the festival API address, test the connection, and save. Use a trusted network for the debug HTTP endpoint. The release build expects HTTPS.
-4. Confirm the local ticket count before going offline. The cache survives restarts. Clear it from the gear menu when the event ends.
+4. Confirm the local ticket count before going offline. The cache survives restarts. Before clearing the snapshot at the end of the event, reconnect and keep the scanner open until pending counts drain. Check the last sync time and use **Sincronizează acum** to refresh and retry rejected receipts. Clearing the snapshot does not discard unsent receipts. Offline decisions can be stale and cannot confirm newly blocked or refunded tickets.
 
 From this directory on Windows, run ` .\gradlew.bat assembleDebug testDebugUnitTest`. On macOS or Linux, run `./gradlew assembleDebug testDebugUnitTest`.
 

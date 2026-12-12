@@ -4,7 +4,10 @@ import android.nfc.NdefRecord
 import android.nfc.Tag
 import android.nfc.tech.Ndef
 import com.example.memelcscanare.gateJson
+import com.example.memelcscanare.gateClient
+import okhttp3.OkHttpClient
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONException
@@ -28,7 +31,8 @@ internal data class ResultCard(
     val status: ScanStatus,
     val holder: TicketHolder? = null,
     val scansToday: Int? = null,
-    val validated: Boolean = false
+    val validated: Boolean = false,
+    val queued: Boolean = false
 )
 
 internal fun readTag(tag: Tag): Lookup {
@@ -58,10 +62,19 @@ internal fun readTag(tag: Tag): Lookup {
     } else Lookup(uid = uid)
 }
 
-private class ServerError : IOException()
+private class ServerError(val code: Int = 0) : IOException()
 
-internal class FestivalApi(val server: String, cacheFile: File? = null) {
+internal class FestivalApi(
+    val server: String,
+    private val cacheFile: File? = null,
+    private val route: () -> OkHttpClient = { gateClient }
+) {
     private val cache = cacheFile?.let { TicketCache(it, server) }
+    private val queue = cacheFile?.let { ScanQueue(it, server) }
+    val rejectedCount get() = queue?.rejectedCount() ?: 0
+    fun retryRejected() = queue?.retryRejected()
+    val pendingCount get() = queue?.size() ?: 0
+    val lastSync get() = cacheFile?.lastModified() ?: 0L
     val ticketCount get() = cache?.count()
     fun clearCache() = cache?.clear() == true
 
@@ -80,25 +93,28 @@ internal class FestivalApi(val server: String, cacheFile: File? = null) {
 
     private fun request(path: String, body: JSONObject? = null): String? {
         val timeout = when (path) {
-            "/health" -> 2500
             "/api/tickets" -> 10000
             else -> 3500
         }
-        return gateJson(server + path, body, timeout).use {
+        return gateJson(server + path, body, timeout, route()).use {
             when (it.code) {
                 200 -> it.body?.string() ?: throw ServerError()
                 404 -> null
-                else -> throw ServerError()
+                else -> throw ServerError(it.code)
             }
         }
     }
 
-    fun healthy(): Boolean = runCatching { request("/health")?.let { JSONObject(it) }?.getBoolean("ok") == true }
-        .getOrDefault(false)
+    fun healthy(client: OkHttpClient = route()): Boolean = runCatching {
+        gateJson(server + "/health", timeoutMs = 2500, client = client).use {
+            it.isSuccessful && it.body?.string()?.let { json -> JSONObject(json).getBoolean("ok") } == true
+        }
+    }.getOrDefault(false)
 
     // Never wait for health or a full snapshot before the first attempt.
     suspend fun scan(
         input: Lookup,
+        offline: Boolean = false,
         onMatch: (ResultCard) -> Unit = {},
         waitForNetwork: suspend (Long) -> Unit
     ): ResultCard {
@@ -112,30 +128,54 @@ internal class FestivalApi(val server: String, cacheFile: File? = null) {
             waitForNetwork(minOf(pause, remaining))
             result = withContext(Dispatchers.IO) { lookup(input, scanId) }
         }
-        onMatch(result)
         val holder = result.holder
-        // Live validation counts once already. Cache hits and band GETs are read-only.
-        if (holder != null && !result.validated) {
-            val count = withContext(Dispatchers.IO) {
-                try {
-                    val ticket = validate(holder.passId, scanId)?.optJSONObject("ticket")
-                    if (ticket?.optString("pass_id") == holder.passId) ticket.today() else null
-                } catch (_: IOException) {
-                    null
-                } catch (_: JSONException) {
-                    null
-                } catch (_: SecurityException) {
-                    null
-                }
-            }
-            return result.copy(scansToday = count)
+        if (holder == null || result.validated) {
+            onMatch(result)
+            return result
         }
-        return result
+        val scan = PendingScan(scanId, holder.passId, System.currentTimeMillis() / 1000)
+        val saved = withContext(Dispatchers.IO) { queue?.save(scan) == true }
+        val match = result.copy(queued = saved)
+        onMatch(match)
+        if (offline && saved) return match
+        return withContext(Dispatchers.IO) {
+            val count = send(scan)
+            match.copy(scansToday = count, queued = saved && count == null)
+        }
     }
 
-    private fun validate(query: String, scanId: String): JSONObject? =
-        request("/api/validate", JSONObject().put("query", query).put("scan_id", scanId))
-            ?.let { JSONObject(it) }
+    // Idempotent even if the foreground request and recovery overlap.
+    private fun send(scan: PendingScan): Int? {
+        return try {
+            val response = validate(scan.passId, scan.id, scan.scannedAt) ?: throw ServerError(404)
+            val ticket = response.optJSONObject("ticket")
+            val count = ticket?.takeIf { it.optString("pass_id") == scan.passId }?.today()
+            if (count != null) queue?.remove(scan)
+            count
+        } catch (error: ServerError) {
+            if (error.code in listOf(404, 409, 422)) queue?.reject(scan)
+            null
+        } catch (_: IOException) {
+            null
+        } catch (_: JSONException) {
+            null
+        } catch (_: SecurityException) {
+            null
+        }
+    }
+
+    suspend fun flushPending() = withContext(Dispatchers.IO) {
+        for (scan in queue?.pending().orEmpty()) {
+            ensureActive()
+            if (send(scan) == null && queue?.contains(scan) == true) break
+        }
+    }
+
+    private fun validate(query: String, scanId: String, scannedAt: Long? = null): JSONObject? {
+        val body = JSONObject().put("query", query).put("scan_id", scanId)
+        if (scannedAt != null) body.put("scanned_at", scannedAt)
+        return request("/api/validate", body)?.let { JSONObject(it) }
+    }
 
     private fun JSONObject.today() = optInt("scans_today", -1).takeIf { it >= 0 }
 

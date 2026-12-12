@@ -13,7 +13,7 @@ import java.util.concurrent.TimeUnit
 
 // Android's resolver may not see mDNS while the phone hosts the hotspot.
 // Only the socket address changes. TLS still verifies the configured hostname.
-private val gateClient = OkHttpClient.Builder()
+internal val gateClient = OkHttpClient.Builder()
     .dns(object : Dns {
         override fun lookup(hostname: String): List<InetAddress> = try {
             Dns.SYSTEM.lookup(hostname)
@@ -27,16 +27,16 @@ private val gateClient = OkHttpClient.Builder()
     .connectTimeout(2500, TimeUnit.MILLISECONDS)
     .build()
 
-internal fun executeGate(request: Request, timeoutMs: Int = 5000): Response {
-    val call = gateClient.newCall(request)
+internal fun executeGate(request: Request, timeoutMs: Int = 5000, client: OkHttpClient = gateClient): Response {
+    val call = client.newCall(request)
     call.timeout().timeout(timeoutMs.toLong(), TimeUnit.MILLISECONDS)
     return call.execute()
 }
 
-internal fun gateJson(url: String, payload: JSONObject? = null, timeoutMs: Int = 5000): Response {
+internal fun gateJson(url: String, payload: JSONObject? = null, timeoutMs: Int = 5000, client: OkHttpClient = gateClient): Response {
     val request = Request.Builder().url(url).header("Accept", "application/json")
     if (payload != null) {
         request.post(payload.toString().toRequestBody("application/json".toMediaType()))
     }
-    return executeGate(request.build(), timeoutMs)
+    return executeGate(request.build(), timeoutMs, client)
 }

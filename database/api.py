@@ -5,6 +5,7 @@ import os
 import secrets
 import time
 import uuid
+from datetime import datetime
 from pathlib import Path
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
@@ -14,7 +15,7 @@ from pydantic import BaseModel
 
 from admin import router
 from admission import bind_band, create_ticket
-from init_central_db import (calc_age_band, festival_day, get_connection, mark_sponsor,
+from init_central_db import (EVENT_ZONE, calc_age_band, festival_day, get_connection, mark_sponsor,
                              migrate, transaction)
 
 SECRET = os.environ.get("FESTIVAL_SIGNING_KEY", "").encode() or secrets.token_bytes(32)
@@ -61,6 +62,7 @@ class RepairRequest(BaseModel):
 class ValidateRequest(BaseModel):
     query: str
     scan_id: uuid.UUID | None = None
+    scanned_at: int | None = None
 
 
 class BindRequest(BaseModel):
@@ -148,11 +150,17 @@ def validate_ticket(req: ValidateRequest):
             "INSERT OR IGNORE INTO scan_receipts VALUES (?, ?)", (str(req.scan_id), t["pass_id"])
         ).rowcount
         day = festival_day()
+        scan_day = day
+        if req.scan_id and req.scanned_at is not None:
+            now = int(time.time())
+            if not now - 7 * 86400 <= req.scanned_at <= now + 300:
+                raise HTTPException(422, "Offline scan time outside the seven-day sync window")
+            scan_day = min(day, datetime.fromtimestamp(req.scanned_at, EVENT_ZONE).date().isoformat())
         if first:
             conn.execute("""
                 INSERT INTO ticket_scans VALUES (?, ?, 1)
                 ON CONFLICT(pass_id, scan_date) DO UPDATE SET scan_count = scan_count + 1
-            """, (t["pass_id"], day))
+            """, (t["pass_id"], scan_day))
         elif conn.execute("SELECT pass_id FROM scan_receipts WHERE scan_id=?",
                           (str(req.scan_id),)).fetchone()[0] != t["pass_id"]:
             raise HTTPException(409, "Scan already recorded for a different pass")

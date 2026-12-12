@@ -20,7 +20,7 @@ import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Nfc
 import androidx.compose.material.icons.filled.QrCodeScanner
-import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -61,6 +61,7 @@ fun CheckInScreen(
     onRequestLocalNetworkPermission: () -> Unit,
     onApiBaseUrlChange: (String) -> Unit,
     onCheckHealth: () -> Unit,
+    onBack: () -> Unit,
     onResetToIdle: () -> Unit,
     onStartIdMrzScan: () -> Unit,
     onStartManualLookup: () -> Unit,
@@ -122,10 +123,10 @@ fun CheckInScreen(
                 }
             }
             if (home) SettingsButton(Modifier) { settings = true }
-            else OutlinedButton(onClick = onResetToIdle) {
-                Icon(Icons.Default.Refresh, null, Modifier.size(18.dp))
+            else OutlinedButton(onClick = onBack) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, null, Modifier.size(18.dp))
                 Spacer(Modifier.size(6.dp))
-                Text("Reset")
+                Text("Back")
             }
         }
         if (!hasLocalNetworkPermission) {

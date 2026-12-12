@@ -19,7 +19,6 @@ import android.os.Vibrator
 import android.os.VibratorManager
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.ComponentActivity
-import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.Image
@@ -29,7 +28,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.draw.clip
 import com.example.scannermemelc.ui.theme.ScanGreen
-import com.example.scannermemelc.ui.theme.ScannerColors
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -72,21 +70,29 @@ private val sampleTicket = TicketHolder("Mihail Eminovici", "PASS-0001", "Standa
 
 data class TicketHolder(val name: String, val passId: String, val ticketType: String)
 
-enum class ScanStatus(val description: Int, val tint: Color) {
-    Paused(R.string.nfc_paused, ScannerColors.onSurfaceVariant),
-    Waiting(R.string.nfc_waiting, ScannerColors.onSurfaceVariant),
-    Success(R.string.nfc_success, ScanGreen),
-    Loading(R.string.loading, ScannerColors.primary),
-    Active(R.string.active, ScanGreen),
-    Guardian(R.string.guardian, ScannerColors.error),
-    Denied(R.string.denied, ScannerColors.error),
-    Unknown(R.string.unknown, ScannerColors.error),
-    ServerError(R.string.server_error, ScannerColors.error),
-    Offline(R.string.offline, ScannerColors.error),
-    InvalidResponse(R.string.invalid_response, ScannerColors.error),
-    Failure(R.string.nfc_failure, ScannerColors.error),
-    Disabled(R.string.nfc_disabled, ScannerColors.onSurfaceVariant),
-    Unavailable(R.string.nfc_missing, ScannerColors.onSurfaceVariant)
+enum class ScanStatus(val description: Int) {
+    Paused(R.string.nfc_paused),
+    Waiting(R.string.nfc_waiting),
+    Success(R.string.nfc_success),
+    Loading(R.string.loading),
+    Active(R.string.active),
+    Guardian(R.string.guardian),
+    Denied(R.string.denied),
+    Unknown(R.string.unknown),
+    ServerError(R.string.server_error),
+    Offline(R.string.offline),
+    InvalidResponse(R.string.invalid_response),
+    Failure(R.string.nfc_failure),
+    Disabled(R.string.nfc_disabled),
+    Unavailable(R.string.nfc_missing);
+
+    val tint: Color
+        @Composable get() = when (this) {
+            Paused, Waiting, Disabled, Unavailable -> MaterialTheme.colorScheme.onSurfaceVariant
+            Success, Active -> ScanGreen
+            Loading -> MaterialTheme.colorScheme.primary
+            else -> MaterialTheme.colorScheme.error
+        }
 }
 
 private const val readerFlags = NfcAdapter.FLAG_READER_NFC_A or
@@ -113,7 +119,13 @@ class MainActivity : ComponentActivity() {
     private val retryScan = Channel<Unit>(Channel.CONFLATED)
     private var cachedCount by mutableStateOf<Int?>(null)
     private val cacheFile by lazy { java.io.File(noBackupFilesDir, "tickets.zip") }
-    private val api get() = FestivalApi(preferences.getString("server", null) ?: DEFAULT_SERVER, cacheFile)
+    private val routes = ScannerRoutes()
+    private val api get() = FestivalApi(preferences.getString("server", null) ?: DEFAULT_SERVER, cacheFile) { routes.client }
+    private var rejected by mutableStateOf(0)
+    private var pending by mutableStateOf(0)
+    private var lastSync by mutableStateOf(0L)
+    private var queued by mutableStateOf(false)
+    private val checkNow = Channel<Unit>(Channel.CONFLATED)
     private var cachePaused by mutableStateOf(false)
     private var clearing by mutableStateOf(false)
     private var clearFailed by mutableStateOf(false)
@@ -140,8 +152,15 @@ class MainActivity : ComponentActivity() {
     }
     private val connectivity by lazy { getSystemService(ConnectivityManager::class.java) }
     private var started = false
-    private val wifi = object : ConnectivityManager.NetworkCallback() {
+    private val networks = object : ConnectivityManager.NetworkCallback() {
+        override fun onLost(network: Network) {
+            routes.remove(network)
+            checkNow.trySend(Unit)
+        }
+
         override fun onAvailable(network: Network) {
+            routes.add(network)
+            checkNow.trySend(Unit)
             runOnUiThread {
                 if (started) {
                     retryScan.trySend(Unit)
@@ -156,13 +175,15 @@ class MainActivity : ComponentActivity() {
         super.onStart()
         started = true
         startSync()
-        val request = NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI).build()
-        connectivity?.registerNetworkCallback(request, wifi)
+        val request = NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+            .addTransportType(NetworkCapabilities.TRANSPORT_ETHERNET).build()
+        connectivity?.registerNetworkCallback(request, networks)
     }
 
     override fun onStop() {
         started = false
-        connectivity?.unregisterNetworkCallback(wifi)
+        connectivity?.unregisterNetworkCallback(networks)
+        routes.clear()
         syncJob?.cancel()
         super.onStop()
     }
@@ -171,24 +192,39 @@ class MainActivity : ComponentActivity() {
         if (!started || clearing) return
         syncJob?.cancel()
         val source = api
+        rejected = 0
+        pending = 0
+        lastSync = 0L
         cachedCount = null
         syncFailed = false
         online = null
         syncJob = lifecycleScope.launch {
+            var replay: Job? = null
             launch {
                 while (isActive) {
                     val startedAt = SystemClock.elapsedRealtime()
-                    val ok = withContext(Dispatchers.IO) { source.healthy() }
+                    pending = withContext(Dispatchers.IO) { source.pendingCount }
+                    rejected = withContext(Dispatchers.IO) { source.rejectedCount }
+                    val ok = withContext(Dispatchers.IO) { routes.probe(source) }
+                    if (ok && pending > 0 && replay?.isActive != true) {
+                        replay = launch {
+                            source.flushPending()
+                            pending = withContext(Dispatchers.IO) { source.pendingCount }
+                        }
+                    }
                     if (ok && online == false) {
                         retryScan.trySend(Unit)
                         refreshRequests.trySend(Unit)
                     }
                     online = ok
-                    delay((5_000L - (SystemClock.elapsedRealtime() - startedAt)).coerceAtLeast(1L))
+                    withTimeoutOrNull((5_000L - (SystemClock.elapsedRealtime() - startedAt)).coerceAtLeast(1000L)) {
+                        checkNow.receive()
+                    }
                 }
             }
 
             cachedCount = withContext(Dispatchers.IO) { source.ticketCount }
+            lastSync = withContext(Dispatchers.IO) { source.lastSync }
             if (cachePaused) return@launch
             // Give the first scan priority on reconnect. An existing download never gates a lookup.
             while (isActive) {
@@ -197,6 +233,7 @@ class MainActivity : ComponentActivity() {
                 currentLookup?.join()
                 val ok = withContext(Dispatchers.IO) { source.sync() }
                 cachedCount = withContext(Dispatchers.IO) { source.ticketCount }
+                if (ok) lastSync = withContext(Dispatchers.IO) { source.lastSync }
                 syncFailed = !ok
                 if (ok) refreshRequests.tryReceive()
                 withTimeoutOrNull(if (ok) 60_000L else 15_000L) { refreshRequests.receive() }
@@ -247,6 +284,7 @@ class MainActivity : ComponentActivity() {
         ticket.value = null
         photo = null
         photoStatus = ""
+        queued = false
         scansToday = null
         counting = false
         status.value = idleStatus
@@ -258,16 +296,16 @@ class MainActivity : ComponentActivity() {
         status.value = ScanStatus.Loading
         val source = api
         currentLookup = lifecycleScope.launch {
-            val result = source.scan(input, onMatch = { match ->
+            val result = source.scan(input, offline = online == false, onMatch = { match ->
                 ticket.value = match.holder
                 status.value = match.status
-                counting = match.holder != null
+                counting = match.holder != null && online != false
                 timer.postDelayed(clearTicket, 10_000L)
-                match.holder?.let { holder ->
+                if (online != false) match.holder?.let { holder ->
                     // Keep the cache responsive while the count and thumbnail load independently.
                     photoStatus = "Se încarcă fotografia…"
                     launch {
-                        val photos = loadPhotos(applicationContext, source.server, holder.passId)
+                        val photos = loadPhotos(applicationContext, source.server, holder.passId, client = routes.client)
                         photo = photos.ticket?.let { BitmapPainter(it.asImageBitmap()) }
                         photoStatus = when {
                             photo != null -> ""
@@ -279,6 +317,8 @@ class MainActivity : ComponentActivity() {
             }) { waitMs ->
                 withTimeoutOrNull(waitMs) { retryScan.receive() }
             }
+            queued = result.queued
+            pending = withContext(Dispatchers.IO) { source.pendingCount }
             scansToday = result.scansToday
             counting = false
         }
@@ -406,10 +446,7 @@ class MainActivity : ComponentActivity() {
         ) {
             networkPermission.launch(android.Manifest.permission.ACCESS_LOCAL_NETWORK)
         }
-        enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.dark(0),
-            navigationBarStyle = SystemBarStyle.dark(0)
-        )
+        enableEdgeToEdge()
         setContent {
             ScannerMemelcTheme {
                 val scan = status.value
@@ -449,17 +486,30 @@ class MainActivity : ComponentActivity() {
                     photoStatus = photoStatus,
                     scansToday = scansToday,
                     counting = counting,
+                    queued = queued,
+                    rejected = rejected,
+                    pending = pending,
+                    lastSync = lastSync.takeIf { cachedCount != null && it > 0 },
+                    onRefresh = {
+                        val source = api
+                        lifecycleScope.launch {
+                            withContext(Dispatchers.IO) { source.retryRejected() }
+                            checkNow.trySend(Unit)
+                            refreshRequests.trySend(Unit)
+                        }
+                    },
                     syncLabel = when (online) {
                         true -> "Online · "
                         false -> "Offline · "
                         null -> ""
                     } + when {
                         cachePaused -> stringResource(R.string.cache_paused)
+                        online == false && cachedCount != null -> stringResource(R.string.sync_ok, cachedCount!!)
                         syncFailed -> stringResource(R.string.sync_failure, cachedCount ?: 0)
                         cachedCount == null -> stringResource(R.string.sync_loading)
                         else -> stringResource(R.string.sync_ok, cachedCount ?: 0)
                     },
-                    syncFailed = syncFailed,
+                    syncFailed = syncFailed && (online != false || cachedCount == null),
                     cachePaused = cachePaused,
                     clearing = clearing,
                     clearFailed = clearFailed,
@@ -487,6 +537,11 @@ fun TicketScreen(
     onNextTicket: () -> Unit,
     onPauseScanner: () -> Unit = {},
     syncLabel: String = "",
+    rejected: Int = 0,
+    pending: Int = 0,
+    queued: Boolean = false,
+    lastSync: Long? = null,
+    onRefresh: () -> Unit = {},
     syncFailed: Boolean = false,
     cachePaused: Boolean = false,
     clearing: Boolean = false,
@@ -532,6 +587,14 @@ fun TicketScreen(
                     style = MaterialTheme.typography.headlineSmall)
                 Text(syncLabel, color = if (syncFailed) colors.error else colors.onSurfaceVariant,
                     style = MaterialTheme.typography.bodySmall)
+                lastSync?.let {
+                    Text("Ultima sincronizare · " + java.text.DateFormat.getDateTimeInstance(
+                        java.text.DateFormat.SHORT, java.text.DateFormat.SHORT
+                    ).format(java.util.Date(it)), style = MaterialTheme.typography.labelSmall)
+                }
+                if (rejected > 0) Text("Scanări respinse de server: $rejected", color = colors.error)
+                if (pending > 0) Text("Scanări în așteptare: $pending", color = colors.primary)
+                androidx.compose.material3.TextButton(onClick = onRefresh) { Text("Sincronizează acum") }
                 Spacer(Modifier.height(8.dp))
     
                 Column(
@@ -556,7 +619,7 @@ fun TicketScreen(
                             Text(if (counting) "…" else scansToday?.toString() ?: "—", color = colors.primary,
                                 style = MaterialTheme.typography.headlineMedium)
                             if (!counting && holder != null && scansToday == null) {
-                                Text("Număr neconfirmat", color = colors.error, style = MaterialTheme.typography.bodySmall)
+                                Text(if (queued) "Salvat local" else "Număr neconfirmat", color = if (queued) colors.primary else colors.error, style = MaterialTheme.typography.bodySmall)
                             }
                             if (photoStatus.isNotEmpty()) {
                                 Text(photoStatus, color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)

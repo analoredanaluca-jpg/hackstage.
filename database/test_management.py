@@ -255,6 +255,19 @@ class ManagementTest(unittest.TestCase):
         body.update(query="cei-880001", scan_id="fba04f20-565d-4717-9e45-000000000002")
         self.assertEqual(scan(None), 2)
 
+    def test_offline_scan_replay_after_midnight(self):
+        from datetime import datetime, timedelta
+        yesterday = datetime.now(self.db.EVENT_ZONE) - timedelta(days=1)
+        body = dict(query="PASS-0001", scan_id="fba04f20-565d-4717-9e45-000000000003",
+                    scanned_at=int(yesterday.timestamp()))
+        for _ in range(2):
+            result = self.client.post("/api/validate", json=body)
+            self.assertEqual(result.json()["ticket"]["scans_today"], 0)
+        with closing(self.db.get_connection()) as conn:
+            row = conn.execute("SELECT scan_count FROM ticket_scans WHERE pass_id=? AND scan_date=?",
+                               (body["query"], yesterday.date().isoformat())).fetchone()
+            self.assertEqual(row[0], 1)
+
     def test_scans_and_midnight(self):
         def scan(query):
             return self.client.post("/api/validate", json={"query": query})

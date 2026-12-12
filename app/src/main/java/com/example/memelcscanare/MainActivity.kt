@@ -1,5 +1,8 @@
 package com.example.memelcscanare
 
+import androidx.navigationevent.NavigationEventInfo
+import androidx.navigationevent.compose.NavigationBackHandler
+import androidx.navigationevent.compose.rememberNavigationEventState
 import android.Manifest
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
@@ -26,7 +29,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.core.content.ContextCompat
 import com.example.scannermemelc.ui.theme.ScannerMemelcTheme
-import androidx.activity.SystemBarStyle
 
 internal enum class ChipAttempt {
     FIRST, RECONNECT, PAUSED;
@@ -63,11 +65,26 @@ class MainActivity : ComponentActivity() {
             settings.edit().putString("server", gateUrl).putString("configuredGate", gateUrl).apply()
         }
         nfcController = FestivalNfcController(this)
-        enableEdgeToEdge(statusBarStyle = SystemBarStyle.dark(0), navigationBarStyle = SystemBarStyle.dark(0))
+        enableEdgeToEdge()
 
         setContent {
             ScannerMemelcTheme {
                 val uiState by viewModel.uiState.collectAsState()
+                fun leaveStep(reset: Boolean) {
+                    if (nfcController.writingBand ||
+                        (uiState.state == CheckInState.REGISTER_TICKET && uiState.isLoading)
+                    ) {
+                        android.widget.Toast.makeText(this, "Finishing the current operation…", android.widget.Toast.LENGTH_SHORT).show()
+                        return
+                    }
+                    nfcController.standby()
+                    if (reset) viewModel.resetToIdle() else viewModel.goBack()
+                }
+                NavigationBackHandler(
+                    state = rememberNavigationEventState(NavigationEventInfo.None),
+                    isBackEnabled = uiState.state != CheckInState.IDLE,
+                    onBackCompleted = { leaveStep(false) }
+                )
                 var hasCameraPermission by remember {
                     mutableStateOf(
                         ContextCompat.checkSelfPermission(
@@ -235,7 +252,8 @@ class MainActivity : ComponentActivity() {
                                 viewModel.checkApiHealth()
                             }
                         },
-                        onResetToIdle = viewModel::resetToIdle,
+                        onBack = { leaveStep(false) },
+                        onResetToIdle = { leaveStep(true) },
                         onStartIdMrzScan = viewModel::startIdMrzScan,
                         onStartManualLookup = viewModel::startManualLookup,
                         onStartRegisterTicket = viewModel::startRegisterTicket,

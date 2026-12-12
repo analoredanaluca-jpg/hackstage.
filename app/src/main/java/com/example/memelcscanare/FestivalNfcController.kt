@@ -42,6 +42,8 @@ class FestivalNfcController(private val activity: ComponentActivity) {
     fun isNfcAvailable(): Boolean = nfcAdapter != null && nfcAdapter.isEnabled
 
     @Volatile private var readerSession = 0
+    @Volatile var writingBand = false
+        private set
     private val activeCard = AtomicReference<IsoDep?>()
 
     private val quiet = NfcStandby(activity)
@@ -280,11 +282,16 @@ class FestivalNfcController(private val activity: ComponentActivity) {
         try {
             adapter.enableReaderMode(activity, { tag ->
                 if (session != readerSession || !claimed.compareAndSet(false, true)) return@enableReaderMode
-                bindAndWriteWristbandTag(
-                    tag, baseUrl, passId, guardianOverride, session,
-                    onBoundAndWritten = { if (session == readerSession) onBoundAndWritten(it) },
-                    onError = { if (session == readerSession) onError(it) }
-                )
+                writingBand = true
+                try {
+                    bindAndWriteWristbandTag(
+                        tag, baseUrl, passId, guardianOverride, session,
+                        onBoundAndWritten = { if (session == readerSession) onBoundAndWritten(it) },
+                        onError = { if (session == readerSession) onError(it) }
+                    )
+                } finally {
+                    mainHandler.post { writingBand = false }
+                }
             }, flags, null)
             registered = true
         } catch (_: RuntimeException) {

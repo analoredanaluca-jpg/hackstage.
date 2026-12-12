@@ -51,13 +51,13 @@ function notify(message, error=false) {
   notice.hidden=false;
   noticeTimer=setTimeout(()=>notice.hidden=true,4500);
 }
-async function request(path, method="GET", body, binary=false) {
+async function request(path, method="GET", body, binary=false, signal) {
   const headers={"X-Festival-Admin":"1"};
   if(body && !(body instanceof Blob)) {
     headers["Content-Type"]="application/json";
     body=JSON.stringify(body);
   }
-  const response=await fetch(path,{method,headers,body,cache:"no-store"});
+  const response=await fetch(path,{method,headers,body,signal,cache:"no-store"});
   if(!response.ok) {
     const {detail}=await response.json().catch(()=>({}));
     throw new Error(Array.isArray(detail)?detail[0].msg:detail || "Request failed.");
@@ -77,19 +77,49 @@ function run(action) {
 const visited=(ticket,bit) => Boolean(BigInt("0x"+ticket.sponsor_hex) & (1n<<BigInt(bit)));
 const visits=ticket => sponsors.filter(s=>visited(ticket,s.bit)).length;
 
+let activeRefresh, pollTimer, updateDetail;
 async function refresh() {
+  // A refresh after a local edit takes priority over an older snapshot.
+  clearTimeout(pollTimer);
+  activeRefresh?.abort();
+  const controller=new AbortController();
+  activeRefresh=controller;
+  const timeout=setTimeout(()=>controller.abort(),10000);
   try {
-    [tickets,sponsors,events]=await Promise.all(["/api/tickets","/admin/sponsors","/admin/events"].map(url=>request(url)));
+    const next=await Promise.all(["/api/tickets","/admin/sponsors","/admin/events"]
+      .map(url=>request(url,"GET",undefined,false,controller.signal)));
+    if(activeRefresh!==controller) return;
+    const changed=!$("#connection").classList.contains("online") ||
+      JSON.stringify(next)!==JSON.stringify([tickets,sponsors,events]);
+    [tickets,sponsors,events]=next;
+    const now=new Date();
     $("#connection").className="online";
-    $("#health").textContent="Database connected";
-    $("#date").textContent=new Date().toLocaleDateString("en-GB",{timeZone:zone,day:"numeric",month:"short",year:"numeric"});
-    render();
+    $("#health").textContent="Live · "+now.toLocaleTimeString("en-GB",{timeZone:zone});
+    $("#date").textContent=now.toLocaleDateString("en-GB",{timeZone:zone,day:"numeric",month:"short",year:"numeric"});
+    if(changed) render();
+    if(dialog.open) updateDetail?.();
   } catch(error) {
+    if(activeRefresh!==controller) return;
+    controller.abort();
     $("#connection").className="";
-    $("#health").textContent="Connection failed";
+    $("#health").textContent="Offline · Retrying…";
     throw error;
+  } finally {
+    clearTimeout(timeout);
+    if(activeRefresh===controller) {
+      activeRefresh=null;
+      if(!document.hidden) pollTimer=setTimeout(poll,3000);
+    }
   }
 }
+function poll() {
+  if(!document.hidden && !activeRefresh) refresh().catch(()=>{}); // Status is shown in the sidebar.
+}
+document.addEventListener("visibilitychange",()=>{
+  clearTimeout(pollTimer);
+  if(!document.hidden) poll();
+});
+window.addEventListener("online",poll);
 function ticketRow(t) {
   const initials=t.full_name.trim().split(/\s+/).slice(0,2).map(s=>s[0]).join("").toUpperCase();
   const color=[...t.pass_id].reduce((n,c)=>n+c.charCodeAt(0),0)%5;
@@ -182,6 +212,7 @@ $("#next").onclick=()=>{offset+=pageSize;render();};
 $("#refresh").onclick=run(refresh);
 
 function show(title,html) {
+  updateDetail=null;
   URL.revokeObjectURL(qrURL);
   $("h2").textContent=title;
   $("#detail").innerHTML=html;
@@ -190,7 +221,7 @@ function show(title,html) {
   dialog.scrollTop=0;
 }
 $("#close").onclick=()=>dialog.close();
-dialog.onclose=()=>{URL.revokeObjectURL(qrURL);URL.revokeObjectURL(photoURL);$("#detail").replaceChildren();};
+dialog.onclose=()=>{updateDetail=null;URL.revokeObjectURL(qrURL);URL.revokeObjectURL(photoURL);$("#detail").replaceChildren();};
 function formData(form) {
   const values=Object.fromEntries(new FormData(form));
   if(form.elements.guardian_verified) values.guardian_verified=form.elements.guardian_verified.checked;
@@ -327,6 +358,7 @@ function ticketDetail(t,advance=false) {
         <a download="${esc(t.pass_id)}.png">Download PNG</a>
       </div>
     </div>
+    <p id="ticketUpdate" role="status" hidden></p>
     <form id="edit" autocomplete="off"></form>
     <div class="line block"><h3>Scans today · <span id="scans">${t.scans_today}</span></h3>
       <button id="validate" class="secondary">${icon("scan")}Record scan</button></div>
@@ -344,6 +376,24 @@ function ticketDetail(t,advance=false) {
       <textarea id="values" aria-label="Fingerprint values" rows="3" placeholder="Paste 512 integers from -16 to 15 as JSON, CSV or plain text"></textarea>
       ${artifactControls("fingerprint",t.has_fingerprint)}
     </div>`);
+  const sponsorNames=sponsors.map(s=>[s.bit,s.name]);
+  updateDetail=()=>{
+    const current=tickets.find(row=>row.pass_id===t.pass_id);
+    const warning=$("#ticketUpdate");
+    const sponsorChange=JSON.stringify(sponsorNames)!==JSON.stringify(sponsors.map(s=>[s.bit,s.name]));
+    const edited=current && ["full_name","status","tier","guardian_verified","wristband_uid","band_state"]
+      .some(key=>current[key]!==t[key]);
+    warning.hidden=Boolean(current && !edited && !sponsorChange);
+    warning.textContent=!current?"This ticket was removed. Close this window.":
+      "Details changed elsewhere. Reopen this ticket before editing.";
+    $("#saveEdit").disabled=!current || edited;
+    if(!current) return;
+    $("#scans").textContent=current.scans_today;
+    $("#bitmap").textContent="0x"+current.sponsor_hex;
+    if(!sponsorChange) document.querySelectorAll("[data-bit]").forEach(box=>{
+      if(!box.disabled) box.checked=visited(current,Number(box.dataset.bit));
+    });
+  };
   function showEdit() {
     $("#edit").innerHTML=`
       <p>${esc(t.ticket_code)}${t.cei_ref?" · "+esc(t.cei_ref):""} · Born ${esc(t.dob)}</p>
@@ -378,6 +428,7 @@ function ticketDetail(t,advance=false) {
     if(!saved) return dialog.close();
     t=saved;
     showEdit();
+    updateDetail();
     notify(`${t.full_name} · ${statuses[t.status]} saved.`);
   });
   $("#generateQR").onclick=run(async()=>{
@@ -406,7 +457,7 @@ function ticketDetail(t,advance=false) {
         $("#bitmap").textContent="0x"+result.sponsor_hex;
         t.sponsor_hex=result.sponsor_hex;
         const row=tickets.find(row=>row.pass_id===t.pass_id);
-        row.sponsor_hex=result.sponsor_hex;
+        if(row) row.sponsor_hex=result.sponsor_hex;
         render();
       } catch(error) {box.checked=!box.checked;notify(error.message,true);}
       finally { box.disabled=false; }
@@ -476,4 +527,4 @@ $("tbody").onclick=event=>{
   const tr=event.target.closest("[data-id]");
   if(tr) ticketDetail(tickets.find(ticket=>ticket.pass_id===tr.dataset.id),Boolean(event.target.closest(".advance")));
 };
-run(refresh)();
+poll();
