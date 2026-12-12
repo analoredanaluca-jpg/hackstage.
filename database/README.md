@@ -50,13 +50,39 @@ to `.proxy` so that `.proxy/caddy.exe` exists. Append `--validate` to the proxy 
 
 ## Using the dashboard
 
+### Attendee desk
+
+Open **Tickets → Add attendee**. Enter a full name and date of birth. GA is the default tier.
+Leave the ticket code blank to generate one. The pass ID is always assigned automatically.
+You can add a CEI reference now or link it later from the ticket. The Android document registration
+flow requires a matching reference. For tickets without one, use manual lookup by pass ID or ticket code.
+
+| Starting stage | What happens |
+| --- | --- |
+| Registered | Issues a ticket that still needs precheck. Gate validation denies binding. |
+| Prechecked | Makes the ticket available for wristband binding, subject to age and guardian checks. |
+| Checked in | Records the check-in time and links an active wristband in one transaction. Enter the physical UID or choose **Use demo UID** for synthetic data. |
+
+Use **Add another** to keep the stage and tier while clearing the attendee’s details.
+Select a count above the table to filter by stage. **Precheck** and **Check in** on a row open the
+next step for review. Saving applies the change. Search also accepts a wristband UID.
+Attendees must be at least 15 on 10 July 2026. Ages 15–17 require guardian verification for check-in.
+The dashboard links a band in SQLite only. To write NFC data, create a prechecked ticket and bind
+the physical band with the Android gate instead.
+
+The dashboard uses `POST /admin/tickets` for new attendees and `PUT /admin/tickets/{pass_id}`
+for edits. Duplicate identifiers and wristbands are rejected without saving a partial ticket.
+The Android `POST /api/tickets/register` endpoint still requires a document and creates prechecked tickets.
+
+### Other operations
+
 - To delete a user, open their ticket and select **Remove user**. Confirming deletes their ticket, wristband link, ID files, scan totals, sponsor visits and quest completions. Linked event rows keep their sequence, type, device and timestamp. Their pass ID, wristband ID and payload are cleared. Automatic registration does not reuse deleted pass numbers.
 - Under **Sponsors**, choose **Remove** on the sponsor's row. Confirming clears that bit from every ticket and detaches the sponsor from its quests. Quests, completions and other sponsor bits stay intact. The freed bit can be assigned again.
 - Both actions are permanent in the working database. The corresponding local routes are `DELETE /admin/tickets/{pass_id}` and `DELETE /admin/sponsors/{bit}`. The dashboard sends `expected_created_at` and `expected_name` respectively to detect stale records.
 - Select an attendee to edit their ticket. **Save ticket** applies the name, tier, status and guardian fields. Sponsor checkboxes, scans and file actions take effect individually. Use **Refresh data** for updates from other clients.
 - **Record scan** calls the existing `POST /api/validate` route. Each matched pass ID, ticket code or CEI counts once per request, including rejected attempts. Lookups in the table, unknown codes and wristband binding add no scans. `ticket_scans` keeps one counter per pass and Europe/Bucharest date. A new day starts at zero. Previous validation attempts were never recorded.
 - **Sponsors** assigns a stable bit from 0 to 62 per sponsor. One set bit means the attendee visited that sponsor. Sponsored quest completions set the bit. The migration imports past completions once. Tickets use `sponsor_bitmap` as a nonnegative SQLite integer. JavaScript clients should use `BigInt("0x" + ticket.sponsor_hex)` from the ticket list to preserve high bits.
-- **Seed data** creates up to 500 deterministic demo passes starting at DEMO-0001. Existing IDs, codes and CEIs are skipped. The avatars, fingerprints, visits and scan counts are synthetic. Demo passes appear in the same totals as other passes. To run the same seed from PowerShell, use `.\.venv\Scripts\python.exe seed.py --count 10`. The original seven-example dataset and quests remain available separately via `init_central_db.py`.
+- **Seed data** creates up to 500 deterministic demo passes starting at DEMO-0001. Choose a mix of all three stages or a single stage. Checked-in passes get active demo bands. Existing IDs, codes, CEIs and band UIDs are skipped. The avatars, fingerprints, visits and scan counts are synthetic. Demo passes appear in the same totals as other passes. For prechecked demo passes from PowerShell, use `.\.venv\Scripts\python.exe seed.py --count 10`. The original seven-example dataset and quests remain available separately via `init_central_db.py`.
 
 ## Identity data
 

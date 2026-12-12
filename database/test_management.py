@@ -38,6 +38,96 @@ class ManagementTest(unittest.TestCase):
     def ticket(self, key="PASS-0001"):
         return next(t for t in self.client.get("/api/tickets").json() if t["pass_id"] == key)
 
+    def test_dashboard_walk_up(self):
+        c = self.client
+        form = dict(full_name="  Alex Guest  ", dob="1999-01-02", status="REGISTERED")
+        res = c.post("/admin/tickets", json=form)
+        self.assertEqual(res.status_code, 201, res.text)
+        t = res.json()["ticket"]
+        self.assertEqual((t["full_name"], t["pass_id"], t["ticket_code"], t["cei_ref"]),
+                         ("Alex Guest", "PASS-0008", "BP26-PRE-0008", None))
+        route = "/admin/tickets/" + t["pass_id"]
+        query = {"query": t["ticket_code"]}
+        self.assertFalse(c.post("/api/validate", json=query).json()["allowed"])
+        band = dict(pass_id=t["pass_id"], wristband_uid="04BBCCDD")
+        self.assertEqual(c.post("/api/bind", json=band).status_code, 409)
+        changes = dict(full_name=t["full_name"], tier="VIP", guardian_verified=False,
+                       cei_ref=" doc-123 ", expected_status="REGISTERED", status="PRECHECKED")
+        self.assertEqual(c.put(route, json=changes).status_code, 200)
+        self.assertTrue(c.post("/api/validate", json={"query":"DOC-123"}).json()["allowed"])
+        self.assertEqual(c.put(route, json=changes).status_code, 409)
+        changes.update(expected_status="PRECHECKED", status="CHECKED_IN", wristband_uid="04:bb:cc:dd")
+        self.assertEqual(c.put(route, json=changes).status_code, 200)
+        self.assertEqual(c.put(route, json=changes).status_code, 409)
+        self.assertEqual(c.get("/api/band/04BBCCDD").json()["tier"], "VIP")
+        self.assertFalse(c.post("/api/validate", json=query).json()["allowed"])
+        changes.update(expected_status="CHECKED_IN", status="PRECHECKED", wristband_uid="")
+        self.assertEqual(c.put(route, json=changes).status_code, 409)
+        self.assertEqual(self.ticket(t["pass_id"])["status"], "CHECKED_IN")
+        events = c.get("/admin/events").json()
+        self.assertEqual([e["event_type"] for e in events if e["pass_id"] == t["pass_id"]],
+                         ["CHECKIN_BIND", "STATUS_CHANGED", "TICKET_CREATED"])
+
+    def test_dashboard_create_at_gate(self):
+        c = self.client
+        form = dict(full_name="Guest", dob="2010-01-02", ticket_code=" test-qr ")
+        pre = c.post("/admin/tickets", json=form).json()["ticket"]
+        self.assertEqual((pre["status"], pre["ticket_code"], pre["checked_in_at"]),
+                         ("PRECHECKED", "TEST-QR", None))
+        self.assertTrue(c.post("/api/validate", json={"query":"test-qr"}).json()["needs_guardian"])
+        self.assertEqual(c.post("/admin/tickets", json=form).status_code, 409)
+        form.update(ticket_code="", status="CHECKED_IN", wristband_uid="04-a1-b2-c3")
+        for overrides, expected in [
+                ({}, 400), ({"guardian_verified":True, "dob":"2014-02-01"}, 409),
+                ({"wristband_uid":"04a1b2c3d4", "guardian_verified":True}, 409),
+                ({"wristband_uid":""}, 422), ({"wristband_uid":"wrong"}, 422),
+                ({"status":"PRECHECKED"}, 422), ({"status":"BLOCKED"}, 422),
+                ({"full_name":" "}, 422), ({"dob":"2999-01-01"}, 422),
+                ({"cei_ref":"test-qr"}, 409), ({"ticket_code":"cei-880001"}, 409)]:
+            with self.subTest(overrides=overrides):
+                self.assertEqual(c.post("/admin/tickets", json=form | overrides).status_code, expected)
+        self.assertEqual(len(c.get("/api/tickets").json()), 8)
+        self.assertEqual(len(c.get("/admin/events").json()), 2)
+        form.update(guardian_verified=True)
+        self.assertEqual(c.post("/admin/tickets", json=form, headers={"X-Festival-Admin":""}).status_code, 403)
+        new = c.post("/admin/tickets", json=form).json()["ticket"]
+        self.assertEqual(new["pass_id"], "PASS-0009")
+        self.assertIsNotNone(new["checked_in_at"])
+        self.assertEqual(new["status"], "CHECKED_IN")
+        t = self.ticket(new["pass_id"])
+        self.assertEqual((t["wristband_uid"], t["band_state"], t["scans_today"]), ("04A1B2C3", "ACTIVE", 0))
+        self.assertEqual(c.get("/api/band/04a1b2c3").json()["pass_id"], new["pass_id"])
+
+    def test_dashboard_concurrent_binding(self):
+        form = dict(full_name="Guest", dob="1999-01-01", status="CHECKED_IN", wristband_uid="04AA22BB")
+        with ThreadPoolExecutor(2) as pool:
+            results = list(pool.map(lambda name: self.client.post("/admin/tickets", json=form | {"full_name":name}),
+                                    ["First", "Second"]))
+        self.assertEqual(sorted(r.status_code for r in results), [201, 409])
+        self.assertEqual(len(self.client.get("/api/tickets").json()), 8)
+        self.assertEqual(len(self.client.get("/admin/events").json()), 3)
+
+    def test_mixed_demo(self):
+        c = self.client
+        self.assertEqual(c.post("/admin/seed", json={"count":3, "stage":"MIXED"}).json()["added"], 3)
+        self.assertEqual(c.post("/admin/seed", json={"count":3, "stage":"CHECKED_IN"}).json()["added"], 0)
+        self.assertEqual(self.ticket("DEMO-0001")["status"], "REGISTERED")
+        self.assertEqual(self.ticket("DEMO-0002")["status"], "PRECHECKED")
+        t = self.ticket("DEMO-0003")
+        self.assertEqual((t["status"], t["band_state"]), ("CHECKED_IN", "ACTIVE"))
+        self.assertEqual(c.get("/api/band/"+t["wristband_uid"]).json()["pass_id"], "DEMO-0003")
+
+    def test_scanner_keys_are_unambiguous(self):
+        c = self.client
+        form = dict(full_name="Guest", dob="1998-05-01", ticket_code="demo-0001", cei_ref="pass-0009")
+        self.assertEqual(c.post("/admin/tickets", json=form).status_code, 201)
+        self.assertEqual(c.post("/admin/seed", json={"count":1, "stage":"MIXED"}).json()["skipped"], 1)
+        other = c.post("/admin/tickets", json=dict(full_name="Other", dob="1999-05-01")).json()["ticket"]
+        self.assertEqual(other["pass_id"], "PASS-0010")
+        for key in ("DEMO-0001", "PASS-0009"):
+            result = c.post("/api/validate", json={"query":key}).json()
+            self.assertEqual(result["ticket"]["pass_id"], "PASS-0008")
+
     def test_checkin_to_scanner(self):
         c = self.client
         form = dict(cei_ref="DEMO-ID", ticket_code="DEMO-QR", full_name="Demo Guest", dob="2000-01-02")

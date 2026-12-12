@@ -13,6 +13,7 @@ const paths = {
   search:"M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0m-2 5 6 6",
   right:"m9 6 6 6-6 6",left:"m15 6-6 6 6 6",close:"M6 6l12 12M6 18 18 6",
   plus:"M12 4v16M4 12h16",
+  person:"M16 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0M4 21a8 7 0 0 1 16 0",
   trash:"M3 6h18M9 6V3h6v3m-10 0 1 15h12l1-15M10 10v7m4-7v7",
   check:"M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M8 12l3 3 5-6",
   scan:"M3 8V3h5m8 0h5v5m0 8v5h-5m-8 0H3v-5m0-4h18M8 8v8m4-8v8m4-8v8"
@@ -22,7 +23,8 @@ function icon(name) {
     stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${paths[name]}"/></svg>`;
 }
 document.querySelectorAll("[data-icon]").forEach(i => i.outerHTML=icon(i.dataset.icon));
-const statuses = { PRECHECKED:"Prechecked", CHECKED_IN:"Checked in", BLOCKED:"Blocked", REFUNDED:"Refunded" };
+const stages = { REGISTERED:"Registered", PRECHECKED:"Prechecked", CHECKED_IN:"Checked in" };
+const statuses = { ...stages, BLOCKED:"Blocked", REFUNDED:"Refunded" };
 const tiers = { GA:"GA", VIP:"VIP", BACKSTAGE:"Backstage" };
 const dialog = $("dialog"), notice = $("#notice"), search = $("#query");
 const zone = "Europe/Bucharest";
@@ -92,6 +94,7 @@ function ticketRow(t) {
   const initials=t.full_name.trim().split(/\s+/).slice(0,2).map(s=>s[0]).join("").toUpperCase();
   const color=[...t.pass_id].reduce((n,c)=>n+c.charCodeAt(0),0)%5;
   const bars=sponsors.length<=8?sponsors.map(s=>`<i class="${visited(t,s.bit)?"on":""}"></i>`).join(""):"";
+  const action=t.status==="REGISTERED"?"Precheck":t.status==="PRECHECKED"?"Check in":"";
   return `<tr data-id="${esc(t.pass_id)}">
     <td><button class="person"><span class="avatar c${color}">${esc(initials)}</span>${esc(t.full_name)}</button></td>
     <td class="mono">${esc(t.pass_id)}</td>
@@ -99,22 +102,27 @@ function ticketRow(t) {
     <td><span class="badge ${esc(t.status)}">${esc(statuses[t.status]||t.status)}</span></td>
     <td class="center">${t.scans_today}</td>
     <td><span class="visits">${bars}</span>${visits(t)} / ${sponsors.length}</td>
-    <td class="end">${icon("right")}</td></tr>`;
+    <td class="end">${action && !t.wristband_uid?
+      `<button class="advance" aria-label="${action} ${esc(t.full_name)}">${action}${icon("right")}</button>`:icon("right")}</td></tr>`;
 }
 function render() {
   const isTickets=page==="Tickets", isEvents=page==="Event log";
   $("h1").textContent=page;
   $("#add").hidden=isEvents;
-  $("#add").innerHTML=icon("plus")+(isTickets?"New ticket":"Add sponsor");
+  $("#add").innerHTML=icon("plus")+(isTickets?"Add attendee":"Add sponsor");
   $("#metrics").hidden=!isTickets;
   $("#metrics").innerHTML=[
-    ["Total tickets",tickets.length,"ticket"],
-    ["Checked in",tickets.filter(t=>t.status==="CHECKED_IN").length,"check"],
-    ["Scans today",tickets.reduce((n,t)=>n+t.scans_today,0),"scan"],
-    ["Sponsor visits",tickets.reduce((n,t)=>n+visits(t),0),"store"]
-  ].map(([label,n,glyph])=>`<div class="stat"><div>${label}<b>${n.toLocaleString()}</b></div><span>${icon(glyph)}</span></div>`).join("");
+    ["","Total tickets","ticket"], ["REGISTERED","Registered","person"],
+    ["PRECHECKED","Prechecked","scan"], ["CHECKED_IN","Checked in","check"]
+  ].map(([value,label,glyph])=>{
+    const n=value?tickets.filter(t=>t.status===value).length:tickets.length;
+    return `<button class="stat" data-filter="${value}" aria-pressed="${$("#status").value===value}">
+      <span>${label}<b>${n.toLocaleString()}</b></span><i>${icon(glyph)}</i></button>`;
+  }).join("");
+  $("#activity").hidden=!isTickets;
+  $("#activity").textContent=`${tickets.reduce((n,t)=>n+t.scans_today,0)} scans today · ${tickets.reduce((n,t)=>n+visits(t),0)} sponsor visits`;
   $("#status").hidden=$("#tier").hidden=!isTickets;
-  search.placeholder=isTickets?"Search name, pass ID, code or CEI":"Search "+page.toLowerCase();
+  search.placeholder=isTickets?"Search name, pass, code, CEI or band":"Search "+page.toLowerCase();
   search.setAttribute("aria-label",search.placeholder);
   const match=(...keys)=>keys.join(" ").toLowerCase().includes(search.value.trim().toLowerCase());
   let columns,rows,rowHtml;
@@ -162,6 +170,13 @@ document.querySelectorAll("[data-page]").forEach(button=>button.onclick=()=>{
   render();
 });
 [search,$("#status"),$("#tier")].forEach(input=>input.oninput=()=>{offset=0;render();});
+$("#metrics").onclick=event=>{
+  const card=event.target.closest("[data-filter]");
+  if(!card) return;
+  $("#status").value=card.dataset.filter;
+  offset=0;
+  render();
+};
 $("#prev").onclick=()=>{offset-=pageSize;render();};
 $("#next").onclick=()=>{offset+=pageSize;render();};
 $("#refresh").onclick=run(refresh);
@@ -192,17 +207,95 @@ function simpleForm(title,html,label,save) {
 $("#seed").onclick=()=>simpleForm("Seed demo tickets",`
   <p>Create synthetic passes with sample JPEG XL avatars, random INT5 values, scan counts and sponsor visits.</p>
   <label>Number of demo passes<input type="number" name="count" value="10" min="1" max="500" required></label>
+  <label>Admission status<select name="stage">${options({MIXED:"Mix of all three stages",...stages})}</select></label>
+  <p>Checked-in attendees get active demo wristbands.</p>
   <p>Starts at DEMO-0001. Existing passes and edits are preserved.</p>`,"Seed data",async data=>{
-    const r=await request("/admin/seed","POST",{count:Number(data.count)});
+    const r=await request("/admin/seed","POST",{count:Number(data.count),stage:data.stage});
     return `Added ${r.added} demo passes. Skipped ${r.skipped} existing passes.`;
   });
-function commonFields(ticket={}) {
+function attendeeFields(ticket) {
+  const choices={...statuses};
+  if(ticket.wristband_uid) {
+    delete choices.REGISTERED;
+    delete choices.PRECHECKED;
+  } else if(!["PRECHECKED","CHECKED_IN"].includes(ticket.status)) {
+    delete choices.CHECKED_IN;
+  }
+  const cei=`<label>CEI reference<input name="cei_ref" maxlength="128" placeholder="Optional"></label>`;
   return `<label>Full name<input name="full_name" value="${esc(ticket.full_name)}" maxlength="128" required></label>
     <div class="fields">
-    <label>Tier<select name="tier">${options(tiers,ticket.tier)}</select></label>
-    ${ticket.pass_id?`<label>Status<select name="status">${options(statuses,ticket.status)}</select></label>`
-      :'<label>Date of birth<input name="dob" type="date" required></label>'}</div>
-    <div class="checks"><label><input type="checkbox" name="guardian_verified" ${ticket.guardian_verified?"checked":""}>Guardian verified</label></div>`;
+      ${ticket.pass_id?`<label>Status<select name="status">${options(choices,ticket.status)}</select></label>`
+        :'<label>Date of birth<input name="dob" type="date" required></label>'}
+      <label>Tier<select name="tier">${options(tiers,ticket.tier)}</select></label>
+    </div>
+    ${ticket.pass_id?(ticket.cei_ref?"":cei):`<div class="fields">
+      <label>Ticket code<input name="ticket_code" maxlength="128" placeholder="Auto-generated"></label>${cei}
+    </div>`}
+    <div id="bandEntry" hidden>
+      <label for="uid">Wristband UID</label>
+      <div class="line"><input id="uid" name="wristband_uid" maxlength="64" required disabled placeholder="Scan or enter UID">
+        <button type="button" class="secondary" id="demoBand">Use demo UID</button></div>
+      <p>Links the band in the database. Use the Android gate to write a physical band.</p>
+    </div>
+    <div class="checks"><label><input type="checkbox" name="guardian_verified" ${ticket.guardian_verified?"checked":""}>Guardian verified (ages 15–17)</label></div>`;
+}
+function setupBand(form,ticket={}) {
+  const hints={
+    REGISTERED:"Ticket issued. Precheck this attendee before gate entry.",
+    PRECHECKED:"Ready for a wristband at the gate, subject to age and guardian checks.",
+    CHECKED_IN:"Record an attendee who already has a wristband."
+  };
+  function update() {
+    const status=form.elements.status.value;
+    const binding=status==="CHECKED_IN" && !ticket.wristband_uid;
+    $("#bandEntry").hidden=$("#uid").disabled=!binding;
+    if($("#stageHint")) $("#stageHint").textContent=hints[status];
+    if($("#saveEdit")) $("#saveEdit").textContent=binding?"Check in":
+      status==="PRECHECKED" && ticket.status==="REGISTERED"?"Precheck attendee":"Save ticket";
+  }
+  form.querySelectorAll('[name="status"]').forEach(input=>input.onchange=update);
+  $("#demoBand").onclick=()=>{
+    const bytes=crypto.getRandomValues(new Uint8Array(6));
+    $("#uid").value="04"+Array.from(bytes,b=>b.toString(16).padStart(2,"0")).join("").toUpperCase();
+  };
+  update();
+}
+function addAttendee(status="PRECHECKED",tier="GA",again=false) {
+  show("Add attendee",`<form id="create" autocomplete="off">
+    <div class="stages" role="radiogroup" aria-label="Admission status">
+      ${Object.entries(stages).map(([v,label])=>`<label>
+        <input type="radio" name="status" value="${v}" ${v===status?"checked":""}><span>${label}</span>
+      </label>`).join("")}
+    </div>
+    <p id="stageHint" aria-live="polite"></p>
+    ${attendeeFields({tier})}
+    <div class="line block"><div class="checks"><label><input type="checkbox" id="again" ${again?"checked":""}>Add another</label></div>
+      <button class="primary">${icon("plus")}Add attendee</button></div>
+  </form>`);
+  const form=$("#create");
+  setupBand(form);
+  form.elements.full_name.focus();
+  form.onsubmit=run(async()=>{
+    const data=formData(form), repeat=$("#again").checked;
+    const {ticket}=await request("/admin/tickets","POST",data);
+    if(form.isConnected) {
+      if(repeat) addAttendee(data.status,data.tier,true);
+      else dialog.close();
+    }
+    const message=`${ticket.full_name} · ${ticket.pass_id} · ${ticket.ticket_code} · ${stages[ticket.status]}`;
+    try { await refresh(); }
+    catch { return notify(message+" saved. Refresh the list.",true); }
+    if(page==="Tickets" && !repeat) {
+      search.value=$("#tier").value=$("#status").value="";
+      const index=tickets.findIndex(t=>t.pass_id===ticket.pass_id);
+      offset=Math.floor(Math.max(index,0)/pageSize)*pageSize;
+      render();
+      const row=$('tr[data-id="'+ticket.pass_id+'"]');
+      row?.classList.add("added");
+      row?.scrollIntoView({block:"nearest"});
+    }
+    notify(message);
+  });
 }
 $("#add").onclick=()=>{
   if(page==="Sponsors") return simpleForm("Add sponsor",`
@@ -211,14 +304,7 @@ $("#add").onclick=()=>{
       await request("/admin/sponsors","POST",data);
       return "Sponsor added.";
     });
-  simpleForm("New ticket",`${commonFields()}
-    <label>CEI reference<input name="cei_ref" required></label>
-    <label>Ticket code<input name="ticket_code" placeholder="Generate automatically"></label>`,
-    "Create ticket",async data=>{
-      const result=await request("/api/tickets/register","POST",data);
-      if(!result.created) throw new Error("CEI already registered to "+result.ticket.pass_id);
-      return "Created "+result.ticket.pass_id;
-    });
+  addAttendee(stages[$("#status").value]?$("#status").value:"PRECHECKED",$("#tier").value||"GA");
 };
 
 function artifactControls(type,exists) {
@@ -227,14 +313,10 @@ function artifactControls(type,exists) {
     ${exists?'<button class="secondary download">Download</button><button class="danger remove">Remove</button>':""}
   </div>`;
 }
-function ticketDetail(t) {
+function ticketDetail(t,advance=false) {
   const base="/admin/tickets/"+encodeURIComponent(t.pass_id);
   show(t.pass_id,`
-    <p>${esc(t.ticket_code)} · ${esc(t.cei_ref)} · Born ${esc(t.dob)}${t.wristband_uid?" · Band "+esc(t.wristband_uid):""}</p>
-    <form id="edit">${commonFields(t)}
-      <div class="line"><button type="button" class="danger" id="deleteUser">${icon("trash")}Remove user</button>
-        <button class="primary">Save ticket</button></div>
-    </form>
+    <form id="edit" autocomplete="off"></form>
     <div class="line block"><h3>Scans today · <span id="scans">${t.scans_today}</span></h3>
       <button id="validate" class="secondary">${icon("scan")}Record scan</button></div>
     <div class="block"><div class="line"><h3>Sponsor visits</h3><code id="bitmap">0x${t.sponsor_hex}</code></div>
@@ -251,19 +333,41 @@ function ticketDetail(t) {
       <textarea id="values" aria-label="Fingerprint values" rows="3" placeholder="Paste 512 integers from -16 to 15 as JSON, CSV or plain text"></textarea>
       ${artifactControls("fingerprint",t.has_fingerprint)}
     </div>`);
-  $("#deleteUser").onclick=run(async()=>{
+  function showEdit() {
+    $("#edit").innerHTML=`
+      <p>${esc(t.ticket_code)}${t.cei_ref?" · "+esc(t.cei_ref):""} · Born ${esc(t.dob)}</p>
+      ${t.wristband_uid?`<p>Band ${esc(t.wristband_uid)} · ${esc(t.band_state)}
+        ${t.checked_in_at?" · Checked in "+new Date(t.checked_in_at*1000).toLocaleString("en-GB",{timeZone:zone}):""}</p>`:""}
+      ${attendeeFields(t)}
+      <div class="line"><button type="button" class="danger" id="deleteUser">${icon("trash")}Remove user</button>
+        <button class="primary" id="saveEdit">Save ticket</button></div>`;
+    $("#deleteUser").onclick=removeUser;
+    setupBand($("#edit"),t);
+  }
+  const removeUser=run(async()=>{
     if(!confirm(`Remove ${t.full_name} (${t.pass_id})?\n\nThis permanently deletes their ticket, wristband link, ID thumbnail, face fingerprint, scans, sponsor visits and quest completions. Linked events lose their user details.`)) return;
     await request(base+"?expected_created_at="+t.created_at,"DELETE");
     dialog.close();
     await refresh();
     notify("User and ticket removed.");
   });
+  showEdit();
+  if(advance) {
+    const status=$("#edit").elements.status;
+    status.value=t.status==="REGISTERED"?"PRECHECKED":"CHECKED_IN";
+    status.dispatchEvent(new Event("change"));
+    if(status.value==="CHECKED_IN") $("#uid").focus();
+  }
   $("#edit").onsubmit=run(async event=>{
     const changes=formData(event.target);
-    await request(base,"PUT",changes);
-    t.full_name=changes.full_name;
+    await request(base,"PUT",{...changes,expected_status:t.status});
     await refresh();
-    notify("Ticket saved.");
+    if(!event.target.isConnected) return;
+    const saved=tickets.find(row=>row.pass_id===t.pass_id);
+    if(!saved) return dialog.close();
+    t=saved;
+    showEdit();
+    notify(`${t.full_name} · ${statuses[t.status]} saved.`);
   });
   $("#validate").onclick=run(async()=>{
     const r=await request("/api/validate","POST",{query:t.pass_id});
@@ -349,6 +453,6 @@ function ticketDetail(t) {
 }
 $("tbody").onclick=event=>{
   const tr=event.target.closest("[data-id]");
-  if(tr) ticketDetail(tickets.find(ticket=>ticket.pass_id===tr.dataset.id));
+  if(tr) ticketDetail(tickets.find(ticket=>ticket.pass_id===tr.dataset.id),Boolean(event.target.closest(".advance")));
 };
 run(refresh)();

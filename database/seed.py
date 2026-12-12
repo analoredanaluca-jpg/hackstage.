@@ -5,6 +5,7 @@ import time
 
 from PIL import Image, ImageDraw
 
+from admission import bind_band, identifier_owner
 from identity import encode_thumbnail, pack_int5
 from init_central_db import DB_PATH, calc_age_band, festival_day, migrate, transaction
 
@@ -20,7 +21,7 @@ def demo_avatar(index):
     return encode_thumbnail(image)
 
 
-def seed_demo(count=10, db_path=DB_PATH):
+def seed_demo(count=10, db_path=DB_PATH, *, stage="PRECHECKED"):
     if not 1 <= count <= 500:
         raise ValueError("Choose between 1 and 500 tickets.")
     avatars = [demo_avatar(i) for i in range(min(count, len(COLORS)))]
@@ -34,21 +35,34 @@ def seed_demo(count=10, db_path=DB_PATH):
         bits = [r[0] for r in conn.execute("SELECT bit FROM sponsors ORDER BY bit LIMIT 3")]
         for i in range(count):
             key = f"DEMO-{i+1:04d}"
-            dob = f"{1990+i%15}-03-18"
-            cursor = conn.execute("""
-                INSERT INTO tickets(pass_id, ticket_code, cei_ref, full_name, dob, age_band,
-                    tier, created_at, sponsor_bitmap)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING
-            """, (key, f"BP26-{key}", f"CEI-{key}", NAMES[i % len(NAMES)], dob,
-                  calc_age_band(dob), ("GA", "VIP", "GA", "BACKSTAGE")[i % 4],
-                  int(time.time()), sum(1 << bit for bit in bits[:(i+1) % 4])))
-            if not cursor.rowcount:
+            code, cei = f"BP26-{key}", f"CEI-{key}"
+            if identifier_owner(conn, key, code, cei):
                 continue
+            status = ("REGISTERED", "PRECHECKED", "CHECKED_IN")[i % 3] if stage == "MIXED" else stage
+            uid = f"04DE00{i+1:08X}"
+            if status == "CHECKED_IN" and conn.execute(
+                    "SELECT 1 FROM wristbands WHERE upper(wristband_uid)=?", (uid,)).fetchone():
+                continue
+            dob = f"{1990+i%15}-03-18"
+            visits = sum(1 << bit for bit in bits[:(i+1) % 4])
+            scans = (i+1) % 5
+            if status == "REGISTERED" or (stage == "MIXED" and status == "PRECHECKED"):
+                visits = scans = 0
+            ticket = conn.execute("""
+                INSERT INTO tickets(pass_id, ticket_code, cei_ref, full_name, dob, age_band,
+                    tier, created_at, sponsor_bitmap, status)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *
+            """, (key, code, cei, NAMES[i % len(NAMES)], dob,
+                  calc_age_band(dob), ("GA", "VIP", "GA", "BACKSTAGE")[i % 4],
+                  int(time.time()), visits,
+                  "REGISTERED" if status == "REGISTERED" else "PRECHECKED")).fetchone()
+            if status == "CHECKED_IN":
+                bind_band(conn, ticket, uid, "SEED_SCRIPT")
             rng = random.Random(key)
             fingerprint = pack_int5([rng.randrange(-16, 16) for _ in range(512)])
             conn.execute("INSERT INTO ticket_identity VALUES (?, ?, ?)",
                          (key, avatars[i % len(avatars)], fingerprint))
-            conn.execute("INSERT INTO ticket_scans VALUES (?, ?, ?)", (key, day, (i+1) % 5))
+            conn.execute("INSERT INTO ticket_scans VALUES (?, ?, ?)", (key, day, scans))
             added += 1
     return {"added": added, "skipped": count - added}
 

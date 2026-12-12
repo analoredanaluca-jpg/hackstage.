@@ -39,13 +39,16 @@ h3{font-size:16px;letter-spacing:-.25px}
 .primary:hover{background:#0e4734}
 #metrics{display:grid;grid-template-columns:repeat(4,1fr);gap:16px;margin:23px 0}
 .stat,.panel{background:white;border:1px solid var(--rule);border-radius:13px;box-shadow:0 2px 3px #15282003}
-.stat{padding:18px 20px;align-items:flex-start;color:var(--muted);font-size:13px;font-weight:520}
+.stat{padding:18px 20px;align-items:flex-start;color:var(--muted);font-size:13px;font-weight:520;text-align:left}
+.stat:hover{background:#f9fcf7;border-color:#acc7b5}
+.stat[aria-pressed=true]{border-color:#468568;box-shadow:inset 0 0 0 1px #468568}
 .stat b{display:block;font-size:31px;line-height:1.2;color:var(--ink);margin-top:7px;letter-spacing:-1px;font-weight:650}
-.stat span{padding:10px;border-radius:11px;background:#e4f2e7;color:#287451}
-.stat span svg{width:21px;height:21px;display:block}
-.stat:nth-child(2) span,.c1{background:#e5eefe;color:#365fa5}
-.stat:nth-child(3) span,.c2{background:#eee9ff;color:#7655a4}
-.stat:nth-child(4) span,.c3{background:#fff0d9;color:#99621e}
+.stat i{padding:10px;border-radius:11px;background:#e4f2e7;color:#287451}
+.stat i svg{width:21px;height:21px;display:block}
+.stat:nth-child(3) i,.c1{background:#e5eefe;color:#365fa5}
+.stat:nth-child(2) i,.badge.REGISTERED,.c2{background:#eee9ff;color:#7655a4}
+.c3{background:#fff0d9;color:#99621e}
+tr.added{background:#edf9e1}
 .c0{background:#dff1e8;color:#277257}
 .c4{background:#fae6e3;color:#994939}
 .panel{overflow:hidden}
@@ -84,6 +87,9 @@ tr[data-id]:hover{background:#f8fbf6}
 .visits i{width:11px;height:7px;border-radius:2px;background:#e4e9e5}
 .visits i.on{background:#44916d}
 .end{color:#849189;text-align:right;width:38px}
+.advance{margin-left:auto;gap:4px;padding:6px 9px;color:var(--green);background:#eff7ef;font-size:12px}
+.advance:hover{background:#dcf0df}
+.advance svg{width:14px;height:14px}
 .center{text-align:center}
 .empty{padding:45px;text-align:center;color:var(--muted)}
 footer{color:var(--muted);font-size:13px;padding-block:13px;gap:7px}
@@ -97,6 +103,16 @@ dialog .line{flex-wrap:wrap}
 .fields{grid-template-columns:1fr 1fr}
 .fields>*{min-width:0}
 form label{display:grid;gap:6px;font-size:13px;font-weight:550}
+.stages{display:grid;grid-template-columns:repeat(3,1fr);background:#eff3ef;padding:4px;border-radius:10px}
+.stages label{position:relative;cursor:pointer;text-align:center}
+.stages input{position:absolute;opacity:0;width:1px;height:1px}
+.stages span{padding:9px 0;border-radius:7px}
+.stages input:checked+span{background:var(--green);color:white}
+.stages input:focus-visible+span{outline:2px solid #53a67e;outline-offset:1px}
+#stageHint{margin-top:-6px}
+#bandEntry{display:grid;gap:6px;background:#f4f8f3;padding:12px;border-radius:9px}
+#bandEntry .line{flex-wrap:nowrap}
+#uid{text-transform:uppercase}
 .checks{gap:9px}
 input[type=checkbox]{accent-color:var(--green);width:16px;height:16px;margin:0}
 .block{border-top:1px solid var(--rule);padding-top:16px;gap:10px}
@@ -105,14 +121,14 @@ textarea{resize:vertical;font:13px Consolas,monospace}
 #photo{border-radius:8px;max-height:120px;max-width:100%}
 .actions{display:flex;gap:6px;flex-wrap:wrap}
 .actions button{font-size:13px;padding:7px 10px}
-#notice{position:fixed;bottom:22px;right:22px;border-radius:9px;background:#1a3b2e;color:white;max-width:min(400px,90%);padding:13px 18px;box-shadow:0 6px 24px #16281e22}
+#notice{position:fixed;bottom:22px;right:22px;border-radius:9px;background:#1a3b2e;color:white;max-width:min(400px,90%);padding:13px 18px;box-shadow:0 6px 24px #16281e22;overflow-wrap:anywhere;pointer-events:none}
 #notice.error{background:#963938}
 [hidden]{display:none!important}
 @media(max-width:1150px){
   :root{--nav:190px}
   aside{padding-inline:10px}
   .stat{padding:15px}
-  .stat span{padding:7px}
+  .stat i{padding:7px}
   #metrics{gap:10px}
   td,th{padding-inline:9px}
   .content{padding-inline:2.6%}
@@ -139,12 +155,14 @@ textarea{resize:vertical;font:13px Consolas,monospace}
   #metrics{grid-template-columns:repeat(2,1fr);margin:16px 0}
   .stat{padding:12px;font-size:12px}
   .stat b{font-size:25px}
-  .stat span svg{width:16px;height:16px}
+  .stat i svg{width:16px;height:16px}
   .toolbar{padding:13px;flex-wrap:wrap;gap:8px}
   .toolbar select{flex:1}
   .search{width:100%}
   h1{font-size:27px}
   .person{font-size:13px}
-  footer{padding:12px}
+  footer{padding:12px;flex-wrap:wrap}
+  #activity{order:1;width:100%}
+  .stages label{font-size:12px}
   dialog{padding:19px}
 }

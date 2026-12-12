@@ -39,11 +39,11 @@
           <select id="tier" aria-label="Filter by tier"></select>
         </div>
         <div class="scroll"><table><thead></thead><tbody></tbody></table></div>
-        <footer><span id="range"></span><button class="icon" id="prev" aria-label="Previous page"><i data-icon="left"></i></button><button class="icon" id="next" aria-label="Next page"><i data-icon="right"></i></button></footer>
+        <footer><span id="range"></span><span id="activity"></span><button class="icon" id="prev" aria-label="Previous page"><i data-icon="left"></i></button><button class="icon" id="next" aria-label="Next page"><i data-icon="right"></i></button></footer>
       </section>
     </div>
   </main>
-  <dialog><div class="line"><h2></h2><button class="icon" id="close" aria-label="Close dialog"><i data-icon="close"></i></button></div><div id="detail"></div></dialog>
+  <dialog aria-labelledby="dialogTitle"><div class="line"><h2 id="dialogTitle"></h2><button class="icon" id="close" aria-label="Close dialog"><i data-icon="close"></i></button></div><div id="detail"></div></dialog>
   <div id="notice" role="status" hidden></div>
 </body>
 </html>
