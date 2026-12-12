@@ -97,7 +97,7 @@ fun AppNav() {
             composable("bagcheck") {
                 Column(Modifier.fillMaxSize()) {
                     Text(
-                        "← ÎNAPOI",
+                        "← BACK",
                         color = Color.White,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Bold,

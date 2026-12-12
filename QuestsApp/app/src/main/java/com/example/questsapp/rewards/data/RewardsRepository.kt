@@ -155,7 +155,7 @@ class OfflineFirstRewardsRepository(
                 enteredAt = now,
             )
             raffleDao.insert(entry)
-            xpDao.insert(XpLedgerEntity(amount = -cost, reason = "Tombolă: ${reward.title} x$tickets", sourceKey = "raffle:${entry.id}", createdAt = now))
+            xpDao.insert(XpLedgerEntity(amount = -cost, reason = "Raffle: ${reward.title} x$tickets", sourceKey = "raffle:${entry.id}", createdAt = now))
             syncDao.insert(SyncQueueEntity(op = SyncOp.RAFFLE_ENTRY, targetId = entry.id, createdAt = now))
             ClaimResult.RaffleEntered(entry)
         }

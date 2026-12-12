@@ -132,10 +132,10 @@ class RewardsViewModel(private val repo: RewardsRepository) : ViewModel() {
                 when (result) {
                     is ClaimResult.Claimed -> s.copy(busy = false, dialog = RewardDialog.Claimed(result.claim.rewardTitle, result.claim.voucherCode, result.claim.expiresAt))
                     is ClaimResult.RaffleEntered -> s.copy(busy = false, dialog = RewardDialog.RaffleEntered(result.entry.rewardTitle, result.entry.tickets, result.entry.entryCode))
-                    is ClaimResult.NotEnoughXp -> s.copy(busy = false, dialog = null, message = "Îți mai lipsesc ${result.missing.pts()}.")
-                    ClaimResult.SoldOut -> s.copy(busy = false, dialog = null, message = "Stoc epuizat pentru acest drop.")
-                    is ClaimResult.OutsideDropWindow -> s.copy(busy = false, dialog = null, message = "Drop-ul e disponibil doar între ${result.window}.")
-                    ClaimResult.NotFound -> s.copy(busy = false, dialog = null, message = "Recompensa nu mai există.")
+                    is ClaimResult.NotEnoughXp -> s.copy(busy = false, dialog = null, message = "You need ${result.missing.pts()} more.")
+                    ClaimResult.SoldOut -> s.copy(busy = false, dialog = null, message = "This drop is sold out.")
+                    is ClaimResult.OutsideDropWindow -> s.copy(busy = false, dialog = null, message = "This drop is only available between ${result.window}.")
+                    ClaimResult.NotFound -> s.copy(busy = false, dialog = null, message = "This reward no longer exists.")
                 }
             }
         }

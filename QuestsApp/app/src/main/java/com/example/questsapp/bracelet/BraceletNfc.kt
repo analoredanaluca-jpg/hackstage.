@@ -91,19 +91,19 @@ class BraceletReader(private val activity: Activity, private val onRead: (Bracel
     private fun read(tag: Tag): BraceletRead {
         val tagId = tag.id.joinToString(":") { "%02X".format(it) }
         val ndef = Ndef.get(tag)
-            ?: return BraceletRead.Error("Cipul nu e o brățară validă (nu conține date NDEF).")
+            ?: return BraceletRead.Error("This chip isn't a valid wristband (no NDEF data).")
         return try {
             ndef.connect()
             val message = ndef.ndefMessage ?: ndef.cachedNdefMessage
             BraceletParser.parsePoints(message)
                 ?.let { BraceletRead.Points(it, tagId) }
-                ?: BraceletRead.Error("Pe brățară nu am găsit punctele. Probabil nu a fost încă activată.")
+                ?: BraceletRead.Error("No points found on this wristband. It probably hasn't been activated yet.")
         } catch (e: TagLostException) {
-            BraceletRead.Error("Ține telefonul lipit de brățară până se termină citirea.")
+            BraceletRead.Error("Hold your phone against the wristband until the read finishes.")
         } catch (e: IOException) {
-            BraceletRead.Error("Nu am putut citi brățara. Încearcă din nou.")
+            BraceletRead.Error("Couldn't read the wristband. Please try again.")
         } catch (e: FormatException) {
-            BraceletRead.Error("Datele de pe brățară sunt corupte.")
+            BraceletRead.Error("The data on the wristband is corrupted.")
         } finally {
             runCatching { ndef.close() }
         }

@@ -24,6 +24,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -95,43 +96,43 @@ fun BraceletScreen(vm: QuestsViewModel, onBack: () -> Unit, onOpenRewards: () ->
     ) {
         BrandHeader()
         Text(
-            "← ÎNAPOI", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold,
+            "← BACK", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold,
             modifier = Modifier.clickable(onClick = onBack).padding(vertical = 4.dp),
         )
         Spacer(Modifier.height(16.dp))
-        Text("NFC · BRĂȚARA TA", color = GREEN, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.8.sp)
+        Text("NFC · YOUR WRISTBAND", color = GREEN, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.8.sp)
         Spacer(Modifier.height(8.dp))
         Text(
             buildAnnotatedString {
-                append("SCANEAZĂ\n")
-                withStyle(SpanStyle(color = GREEN)) { append("BRĂȚARA") }
+                append("SCAN YOUR\n")
+                withStyle(SpanStyle(color = GREEN)) { append("WRISTBAND") }
             },
             color = Color.White, fontFamily = Anton, fontSize = 44.sp, lineHeight = 54.sp,
         )
         Spacer(Modifier.height(10.dp))
         Text(
-            "Apropie brățara de spatele telefonului: punctele de pe cip intră direct în contul tău și le poți folosi pe recompense.",
+            "Hold your wristband to the back of your phone: the points on the chip go straight into your account and you can spend them on rewards.",
             color = MUTED, fontSize = 14.sp, lineHeight = 21.sp,
         )
         Spacer(Modifier.height(24.dp))
 
         when (nfc) {
             NfcAvailability.UNSUPPORTED -> NoticeCard(
-                emoji = "📵",
-                title = "Telefonul nu are NFC",
-                text = "Brățara se poate citi doar de pe un telefon cu NFC. Poți să-ți verifici punctele la orice stand Beach, Please!.",
+                icon = LineIcons.PhoneOff,
+                title = "This phone doesn't have NFC",
+                text = "The wristband can only be read by a phone with NFC. You can check your points at any Beach, Please! stand.",
             )
             NfcAvailability.DISABLED -> NoticeCard(
-                emoji = "📡",
-                title = "NFC e oprit",
-                text = "Pornește NFC din setări ca să poți scana brățara.",
-                action = "DESCHIDE SETĂRILE NFC" to { activity.startActivity(Intent(Settings.ACTION_NFC_SETTINGS)) },
+                icon = LineIcons.Nfc,
+                title = "NFC is off",
+                text = "Turn on NFC in your settings to scan your wristband.",
+                action = "OPEN NFC SETTINGS" to { activity.startActivity(Intent(Settings.ACTION_NFC_SETTINGS)) },
             )
             NfcAvailability.AVAILABLE -> {
                 imported?.let { PointsCard(it, balance, onOpenRewards) } ?: ScanCard()
                 error?.let {
                     Spacer(Modifier.height(14.dp))
-                    NoticeCard(emoji = "⚠️", title = "Nu s-a putut citi", text = it, danger = true)
+                    NoticeCard(icon = LineIcons.Alert, title = "Couldn't read it", text = it, danger = true)
                 }
             }
         }
@@ -157,16 +158,16 @@ private fun ScanCard() {
             Box(
                 Modifier.size(88.dp).clip(CircleShape).background(GREEN_SOFT).border(1.dp, GREEN_BORDER, CircleShape),
                 contentAlignment = Alignment.Center,
-            ) { Text("📶", fontSize = 36.sp) }
+            ) { LineIcon(LineIcons.Nfc, GREEN, size = 40.dp) }
         }
         Spacer(Modifier.height(12.dp))
         Text(
-            "SE AȘTEAPTĂ BRĂȚARA…", color = Color.White, fontFamily = Anton, fontSize = 24.sp,
+            "WAITING FOR WRISTBAND…", color = Color.White, fontFamily = Anton, fontSize = 24.sp,
             textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth(),
         )
         Spacer(Modifier.height(6.dp))
         Text(
-            "Ține brățara lipită de spatele telefonului 1–2 secunde.",
+            "Hold the wristband against the back of your phone for 1–2 seconds.",
             color = MUTED, fontSize = 13.sp, lineHeight = 19.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth(),
         )
     }
@@ -176,10 +177,14 @@ private fun ScanCard() {
 private fun PointsCard(imported: Imported, balance: Int, onOpenRewards: () -> Unit) {
     val r = imported.read
     AppCard(background = CARD_FEATURED, borderColor = GREEN_BORDER, textured = true, contentPadding = PaddingValues(28.dp)) {
-        Text(
-            if (imported.added > 0) "✅ PUNCTE ADĂUGATE ÎN CONT" else "✅ BRĂȚARĂ CITITĂ",
-            color = GREEN, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.4.sp,
-        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            LineIcon(LineIcons.Check, GREEN, size = 14.dp)
+            Spacer(Modifier.width(6.dp))
+            Text(
+                if (imported.added > 0) "POINTS ADDED TO YOUR ACCOUNT" else "WRISTBAND READ",
+                color = GREEN, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.4.sp,
+            )
+        }
         Spacer(Modifier.height(10.dp))
         Row(verticalAlignment = Alignment.Bottom) {
             Text(
@@ -187,33 +192,33 @@ private fun PointsCard(imported: Imported, balance: Int, onOpenRewards: () -> Un
                 color = Color.White, fontFamily = Anton, fontSize = 64.sp, lineHeight = 70.sp,
             )
             Spacer(Modifier.width(8.dp))
-            Text("PUNCTE", color = MUTED, fontFamily = Anton, fontSize = 22.sp, modifier = Modifier.padding(bottom = 10.dp))
+            Text("POINTS", color = MUTED, fontFamily = Anton, fontSize = 22.sp, modifier = Modifier.padding(bottom = 10.dp))
         }
         Spacer(Modifier.height(6.dp))
         Text(
             when {
-                imported.added > 0 -> "De pe brățară: ${r.points.fmt()} puncte."
-                imported.added == 0 -> "Punctele de pe brățară erau deja în cont."
-                else -> "Brățara are acum ${r.points.fmt()} puncte; soldul s-a actualizat."
+                imported.added > 0 -> "From your wristband: ${r.points.fmt()} points."
+                imported.added == 0 -> "The points on your wristband were already in your account."
+                else -> "Your wristband now has ${r.points.fmt()} points; your balance has been updated."
             },
             color = MUTED, fontSize = 13.sp, lineHeight = 19.sp,
         )
         Spacer(Modifier.height(16.dp))
         Box(Modifier.fillMaxWidth().height(1.dp).background(BORDER))
         Spacer(Modifier.height(16.dp))
-        Text("SOLD ÎN APLICAȚIE", color = MUTED, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.4.sp)
+        Text("APP BALANCE", color = MUTED, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.4.sp)
         Spacer(Modifier.height(4.dp))
-        Text("${balance.fmt()} PUNCTE", color = Color.White, fontFamily = Anton, fontSize = 30.sp)
+        Text("${balance.fmt()} POINTS", color = Color.White, fontFamily = Anton, fontSize = 30.sp)
         Spacer(Modifier.height(16.dp))
-        ActionButton("FOLOSEȘTE-LE PE RECOMPENSE →", enabled = true, onClick = onOpenRewards)
+        ActionButton("SPEND THEM ON REWARDS →", enabled = true, onClick = onOpenRewards)
         Spacer(Modifier.height(10.dp))
-        Text("ID brățară: ${r.tagId} · apropie din nou brățara ca s-o rescanezi", color = MUTED, fontSize = 11.sp, lineHeight = 16.sp)
+        Text("Wristband ID: ${r.tagId} · tap the wristband again to rescan", color = MUTED, fontSize = 11.sp, lineHeight = 16.sp)
     }
 }
 
 @Composable
 private fun NoticeCard(
-    emoji: String,
+    icon: ImageVector,
     title: String,
     text: String,
     danger: Boolean = false,
@@ -225,7 +230,7 @@ private fun NoticeCard(
         borderColor = if (danger) Color(0x59FF4D4D) else BORDER,
     ) {
         Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-            Text(emoji, fontSize = 26.sp)
+            LineIcon(icon, if (danger) red else GREEN, size = 22.dp, modifier = Modifier.padding(top = 1.dp))
             Column(Modifier.weight(1f)) {
                 Text(title, color = if (danger) red else Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(4.dp))

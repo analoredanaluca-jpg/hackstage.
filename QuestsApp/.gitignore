@@ -13,3 +13,6 @@
 .externalNativeBuild
 .cxx
 local.properties
+
+# Capturi de referință (design), nu intră în git
+/referinte/

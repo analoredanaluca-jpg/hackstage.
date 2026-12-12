@@ -84,10 +84,10 @@ class MyVouchersViewModel(private val repo: RewardsRepository) : ViewModel() {
         viewModelScope.launch {
             val ui = when (repo.redeem(id, pin.trim())) {
                 RedeemResult.Redeemed -> RedeemUi.Done(System.currentTimeMillis())
-                RedeemResult.WrongPin -> RedeemUi.Error("PIN greșit. Doar staff-ul introduce PIN-ul.")
-                RedeemResult.AlreadyRedeemed -> RedeemUi.Error("Voucherul a fost deja folosit.")
-                RedeemResult.Expired -> RedeemUi.Error("Voucherul a expirat.")
-                RedeemResult.NotFound -> RedeemUi.Error("Voucherul nu mai există.")
+                RedeemResult.WrongPin -> RedeemUi.Error("Wrong PIN. Only staff can enter the PIN.")
+                RedeemResult.AlreadyRedeemed -> RedeemUi.Error("This voucher has already been used.")
+                RedeemResult.Expired -> RedeemUi.Error("This voucher has expired.")
+                RedeemResult.NotFound -> RedeemUi.Error("This voucher no longer exists.")
             }
             local.update { it.copy(redeemUi = ui) }
         }

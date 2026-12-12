@@ -64,7 +64,7 @@ class QuestsViewModel(private val rewards: RewardsRepository) : ViewModel() {
      * la rescanare se adaugă doar diferența. Întoarce câte puncte s-au adăugat acum.
      */
     suspend fun importBraceletPoints(tagId: String, points: Int): Int =
-        rewards.setCredit("bracelet:$tagId", points, "Brățară NFC $tagId")
+        rewards.setCredit("bracelet:$tagId", points, "NFC wristband $tagId")
 
     private fun xpKey(q: Quest): String = when (q.repeat) {
         Repeat.ONCE -> "quest:${q.id}"

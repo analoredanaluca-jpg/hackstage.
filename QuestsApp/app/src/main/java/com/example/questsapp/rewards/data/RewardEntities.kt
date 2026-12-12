@@ -15,9 +15,9 @@ enum class RewardKind { CLAIM, RAFFLE }
 
 /** Cum se folosește la fața locului. */
 enum class RedeemMethod(val label: String) {
-    QR_SCAN("Arată QR-ul la stand"),
-    STAFF_PIN("Staff-ul introduce PIN-ul"),
-    TIMER_CONFIRM("Ecran animat + confirmare staff"),
+    QR_SCAN("Show the QR at the stand"),
+    STAFF_PIN("Staff enter the PIN"),
+    TIMER_CONFIRM("Animated screen + staff confirmation"),
 }
 
 enum class ClaimStatus { CLAIMED_LOCAL, SYNCED, REDEEMED }

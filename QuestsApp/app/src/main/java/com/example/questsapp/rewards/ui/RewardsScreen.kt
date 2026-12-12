@@ -29,6 +29,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -56,6 +60,8 @@ import com.example.questsapp.ui.ChevronCircle
 import com.example.questsapp.ui.DARK_ON_GREEN
 import com.example.questsapp.ui.GREEN
 import com.example.questsapp.ui.GREEN_BORDER
+import com.example.questsapp.ui.LineIcon
+import com.example.questsapp.ui.LineIcons
 import com.example.questsapp.ui.MUTED
 import com.example.questsapp.ui.Pill
 import com.example.questsapp.ui.SectionTitle
@@ -69,6 +75,7 @@ fun RewardsScreen(
     vm: RewardsViewModel = koinViewModel(),
 ) {
     val state by vm.state.collectAsState()
+    var detailsId by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(state.message) {
         if (state.message != null) {
@@ -88,7 +95,7 @@ fun RewardsScreen(
                 Spacer(Modifier.height(18.dp))
             }
             if (state.loading) {
-                item { Text("Se încarcă recompensele…", color = MUTED, fontSize = 13.sp) }
+                item { Text("Loading rewards…", color = MUTED, fontSize = 13.sp) }
             }
             var lastCategory: Any? = null
             state.items.forEach { item ->
@@ -99,8 +106,8 @@ fun RewardsScreen(
                     }
                 }
                 item(key = item.reward.id) {
-                    RewardCatalogCard(item, onAction = { vm.openConfirm(item.reward) })
-                    Spacer(Modifier.height(14.dp))
+                    RewardCatalogCard(item, onOpen = { detailsId = item.reward.id })
+                    Spacer(Modifier.height(10.dp))
                 }
             }
         }
@@ -121,19 +128,27 @@ fun RewardsScreen(
         }
     }
 
+    state.items.firstOrNull { it.reward.id == detailsId }?.let { item ->
+        RewardDetailsDialog(
+            item = item,
+            onAction = { detailsId = null; vm.openConfirm(item.reward) },
+            onDismiss = { detailsId = null },
+        )
+    }
+
     when (val d = state.dialog) {
         is RewardDialog.Confirm -> ConfirmDialog(
             dialog = d, balance = state.balance, busy = state.busy,
             onTickets = vm::setTickets, onConfirm = vm::confirm, onDismiss = vm::dismissDialog,
         )
         is RewardDialog.Claimed -> SuccessDialog(
-            title = d.title, headline = "VOUCHER GENERAT", code = d.code,
-            detail = d.expiresAt?.let { "Valabil până la ${formatDateTime(it)}" } ?: "Fără dată de expirare",
+            title = d.title, headline = "VOUCHER CREATED", code = d.code,
+            detail = d.expiresAt?.let { "Valid until ${formatDateTime(it)}" } ?: "No expiry date",
             onOpenVouchers = { vm.dismissDialog(); onOpenVouchers() }, onDismiss = vm::dismissDialog,
         )
         is RewardDialog.RaffleEntered -> SuccessDialog(
-            title = d.title, headline = "AI INTRAT LA TOMBOLĂ", code = d.code,
-            detail = "${d.tickets} ${if (d.tickets == 1) "bilet" else "bilete"} înregistrate. Mult noroc!",
+            title = d.title, headline = "YOU'RE IN THE RAFFLE", code = d.code,
+            detail = "${d.tickets} ${if (d.tickets == 1) "ticket" else "tickets"} registered. Good luck!",
             onOpenVouchers = { vm.dismissDialog(); onOpenVouchers() }, onDismiss = vm::dismissDialog,
         )
         null -> Unit
@@ -144,7 +159,7 @@ fun RewardsScreen(
 private fun RewardsHeader(state: RewardsUiState, onBack: () -> Unit, onOpenVouchers: () -> Unit) {
     BrandHeader()
     Text(
-        "← ÎNAPOI", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold,
+        "← BACK", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold,
         modifier = Modifier.clickable(onClick = onBack).padding(vertical = 4.dp),
     )
     Spacer(Modifier.height(16.dp))
@@ -152,20 +167,24 @@ private fun RewardsHeader(state: RewardsUiState, onBack: () -> Unit, onOpenVouch
     Spacer(Modifier.height(8.dp))
     Text(
         buildAnnotatedString {
-            append("CHELTUIE-ȚI\n")
-            withStyle(SpanStyle(color = GREEN)) { append("PUNCTELE") }
+            append("SPEND YOUR\n")
+            withStyle(SpanStyle(color = GREEN)) { append("POINTS") }
         },
         color = Color.White, fontFamily = Anton, fontSize = 44.sp, lineHeight = 54.sp,
     )
     Spacer(Modifier.height(20.dp))
 
     AppCard(background = CARD_ELEVATED, borderColor = Color(0x24FFFFFF)) {
-        Text("SOLD PUNCTE DISPONIBIL", color = MUTED, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.4.sp)
+        Text("AVAILABLE POINTS BALANCE", color = MUTED, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.4.sp)
         Spacer(Modifier.height(6.dp))
         Text(state.balance.pts(),color = Color.White, fontFamily = Anton, fontSize = 40.sp)
         if (state.pendingSync > 0) {
             Spacer(Modifier.height(4.dp))
-            Text("⏳ ${state.pendingSync} operații așteaptă sincronizarea (merg și offline)", color = MUTED, fontSize = 12.sp)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                LineIcon(LineIcons.Sync, MUTED, size = 13.dp)
+                Spacer(Modifier.width(6.dp))
+                Text("${state.pendingSync} actions waiting to sync (they work offline too)", color = MUTED, fontSize = 12.sp)
+            }
         }
     }
     Spacer(Modifier.height(12.dp))
@@ -173,7 +192,7 @@ private fun RewardsHeader(state: RewardsUiState, onBack: () -> Unit, onOpenVouch
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Column(Modifier.weight(1f)) {
                 Text("MY VOUCHERS & CLAIMS", color = Color.White, fontFamily = Anton, fontSize = 22.sp)
-                Text("${state.activeVouchers} active · disponibile și offline", color = MUTED, fontSize = 12.sp)
+                Text("${state.activeVouchers} active · available offline too", color = MUTED, fontSize = 12.sp)
             }
             ChevronCircle(GREEN)
         }
@@ -212,81 +231,104 @@ private fun CategoryHeader(text: String, accent: Color) {
     }
 }
 
+/** Card compact: titlu + o linie de status, prețul în dreapta. Detaliile se deschid la apăsare. */
+@Composable
+private fun RewardCatalogCard(item: RewardItemUi, onOpen: () -> Unit) {
+    val r = item.reward
+    val accent = r.category.accent()
+    val isRaffle = r.kind == RewardKind.RAFFLE
+    val soldOut = item.availability == Availability.SOLD_OUT
+
+    AppCard(
+        modifier = Modifier.alpha(if (soldOut) 0.55f else 1f),
+        background = if (item.canClaim) CARD_FEATURED else CARD,
+        borderColor = if (item.canClaim) accent.copy(alpha = 0.55f) else BORDER,
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+        onClick = onOpen,
+    ) {
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    r.title.uppercase(), color = Color.White, fontFamily = Anton, fontSize = 18.sp, lineHeight = 22.sp,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.height(3.dp))
+                val (status, statusColor) = when {
+                    soldOut -> "Sold out" to Color(0xFFFF5A4D)
+                    item.availability == Availability.OUTSIDE_WINDOW -> "Drop opens at ${r.dropWindowLabel()?.substringBefore(" ")}" to MUTED
+                    item.ticketsOwned > 0 -> "You have ${item.ticketsOwned} ${if (item.ticketsOwned == 1) "ticket" else "tickets"}" to accent
+                    !item.canAfford -> "${item.missingXp.fmt()} more points needed" to MUTED
+                    r.stockRemaining != null && r.stockRemaining > 0 -> "Available · ${r.stockRemaining} left" to accent
+                    else -> "Available" to accent
+                }
+                Text(status, color = statusColor, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            Column(horizontalAlignment = Alignment.End) {
+                Text(r.costXp.fmt(), color = if (item.canAfford) accent else Color.White, fontFamily = Anton, fontSize = 22.sp, lineHeight = 26.sp)
+                Text(if (isRaffle) "pts / ticket" else "pts", color = MUTED, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+            }
+        }
+    }
+}
+
+/** Detaliile complete ale unei recompense, deschise la apăsarea pe card. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun RewardCatalogCard(item: RewardItemUi, onAction: () -> Unit) {
+private fun RewardDetailsDialog(item: RewardItemUi, onAction: () -> Unit, onDismiss: () -> Unit) {
     val r = item.reward
     val accent = r.category.accent()
     val isRaffle = r.kind == RewardKind.RAFFLE
 
-    AppCard(
-        modifier = Modifier.alpha(if (item.availability == Availability.SOLD_OUT) 0.55f else 1f),
-        background = if (item.canClaim) CARD_FEATURED else CARD,
-        borderColor = if (item.canClaim) accent.copy(alpha = 0.55f) else BORDER,
-        textured = r.category == com.example.questsapp.rewards.data.RewardCategory.LEGENDARY,
-    ) {
-        Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.Top) {
-            Box(
-                Modifier
-                    .size(48.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(accent.copy(alpha = 0.1f))
-                    .border(1.dp, accent.copy(alpha = 0.35f), RoundedCornerShape(14.dp)),
-                contentAlignment = Alignment.Center,
-            ) { Text(r.emoji, fontSize = 24.sp) }
-            Column(Modifier.weight(1f)) {
-                Text(r.title, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold, lineHeight = 22.sp)
-                Spacer(Modifier.height(4.dp))
-                Text(r.description, color = MUTED, fontSize = 13.sp, lineHeight = 19.sp)
+    DarkDialog(onDismiss = onDismiss) {
+        Text(r.category.label.uppercase(), color = accent, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.2.sp)
+        Spacer(Modifier.height(6.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Top) {
+            Text(r.title.uppercase(), color = Color.White, fontFamily = Anton, fontSize = 26.sp, lineHeight = 31.sp, modifier = Modifier.weight(1f))
+            Column(horizontalAlignment = Alignment.End) {
+                Text(r.costXp.fmt(), color = if (item.canAfford) accent else Color.White, fontFamily = Anton, fontSize = 26.sp, lineHeight = 31.sp)
+                Text(if (isRaffle) "points / ticket" else "points", color = MUTED, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
             }
         }
+        Spacer(Modifier.height(10.dp))
+        Text(r.description, color = Color(0xFFC7CCD6), fontSize = 14.sp, lineHeight = 20.sp)
 
-        val chips = buildList {
-            if (isRaffle) add("🎟️ Preț per bilet")
-            if (item.ticketsOwned > 0) add("✅ Ai ${item.ticketsOwned} ${if (item.ticketsOwned == 1) "bilet" else "bilete"}")
-            r.stockRemaining?.let { add(if (it > 0) "📦 Mai sunt $it" else "📦 Epuizat") }
-            r.dropWindowLabel()?.let { add("⏰ Drop zilnic $it") }
-        }
-        if (chips.isNotEmpty()) {
+        val owned = item.ticketsOwned
+        val hasChips = owned > 0 || (r.stockRemaining ?: 0) > 0 || r.dropWindowLabel() != null
+        if (hasChips) {
             Spacer(Modifier.height(12.dp))
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                chips.forEach { Chip(it) }
+                if (owned > 0) Chip("You have $owned ${if (owned == 1) "ticket" else "tickets"}", LineIcons.Check, accent)
+                r.stockRemaining?.takeIf { it > 0 }?.let { Chip("$it left") }
+                r.dropWindowLabel()?.let { Chip("Daily drop $it") }
             }
         }
 
+        Spacer(Modifier.height(12.dp))
+        Text("How to use: ${r.redeemMethod.label.lowercase()}.", color = MUTED, fontSize = 12.sp, lineHeight = 17.sp)
         r.disclaimer?.let {
-            Spacer(Modifier.height(10.dp))
-            Text("ⓘ $it", color = MUTED, fontSize = 11.sp, lineHeight = 16.sp)
+            Spacer(Modifier.height(6.dp))
+            Text(it, color = MUTED, fontSize = 11.sp, lineHeight = 16.sp)
         }
 
-        Spacer(Modifier.height(14.dp))
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.SpaceBetween) {
-            Row(verticalAlignment = Alignment.Bottom) {
-                Text(r.costXp.fmt(), color = if (item.canAfford) accent else Color.White, fontFamily = Anton, fontSize = 30.sp)
-                Spacer(Modifier.width(4.dp))
-                Text(if (isRaffle) "PUNCTE / BILET" else "PUNCTE",color = MUTED, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(bottom = 6.dp))
-            }
-            Pill(r.category.label.uppercase(), accent.copy(alpha = 0.12f), accent)
-        }
-
-        if (!item.canAfford) {
-            // Cât din drum a parcurs userul până la recompensă.
+        if (!item.canAfford && item.availability != Availability.SOLD_OUT) {
             val pct = 1f - item.missingXp.toFloat() / r.costXp
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(14.dp))
             Box(Modifier.fillMaxWidth().height(6.dp).clip(CircleShape).background(Color(0xFF1B2028))) {
                 Box(Modifier.fillMaxWidth(pct.coerceIn(0f, 1f)).fillMaxHeight().background(accent.copy(alpha = 0.7f)))
             }
         }
 
-        Spacer(Modifier.height(14.dp))
+        Spacer(Modifier.height(18.dp))
         val label = when {
-            item.availability == Availability.SOLD_OUT -> "EPUIZAT"
-            item.availability == Availability.OUTSIDE_WINDOW -> "DROP-UL SE DESCHIDE LA ${r.dropWindowLabel()?.substringBefore(" ")}"
-            !item.canAfford -> "🔒 ÎȚI MAI LIPSESC ${item.missingXp.fmt()} PUNCTE"
-            isRaffle -> "INTRĂ LA TOMBOLĂ →"
+            item.availability == Availability.SOLD_OUT -> "SOLD OUT"
+            item.availability == Availability.OUTSIDE_WINDOW -> "DROP OPENS AT ${r.dropWindowLabel()?.substringBefore(" ")}"
+            !item.canAfford -> "YOU NEED ${item.missingXp.fmt()} MORE POINTS"
+            isRaffle -> "ENTER RAFFLE →"
             else -> "CLAIM →"
         }
         ActionButton(label, enabled = item.canClaim, color = accent, onClick = onAction)
+        Spacer(Modifier.height(10.dp))
+        GhostButton("CLOSE", onClick = onDismiss)
     }
 }
 
@@ -306,46 +348,48 @@ private fun ConfirmDialog(
     val after = balance - total
 
     DarkDialog(onDismiss = onDismiss) {
-        Text(r.emoji, fontSize = 36.sp)
-        Spacer(Modifier.height(10.dp))
-        Text(if (isRaffle) "Intri la tombolă?" else "Confirmi revendicarea?", color = MUTED, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-        Text(r.title, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold, lineHeight = 26.sp)
+        Text(
+            if (isRaffle) "ENTER THE RAFFLE?" else "CONFIRM YOUR CLAIM?",
+            color = r.category.accent(), fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.2.sp,
+        )
+        Spacer(Modifier.height(6.dp))
+        Text(r.title.uppercase(), color = Color.White, fontFamily = Anton, fontSize = 26.sp, lineHeight = 31.sp)
         Spacer(Modifier.height(14.dp))
 
         if (isRaffle) {
-            Text("BILETE", color = MUTED, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.2.sp)
+            Text("TICKETS", color = MUTED, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.2.sp)
             Spacer(Modifier.height(8.dp))
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 StepperButton("−", enabled = dialog.tickets > 1 && !busy) { onTickets(dialog.tickets - 1) }
                 Text("${dialog.tickets}", color = Color.White, fontFamily = Anton, fontSize = 30.sp, modifier = Modifier.width(44.dp), textAlign = TextAlign.Center)
                 StepperButton("+", enabled = dialog.tickets < maxAffordable && !busy) { onTickets(dialog.tickets + 1) }
-                Text("max $maxAffordable cu soldul actual", color = MUTED, fontSize = 11.sp)
+                Text("max $maxAffordable with your current balance", color = MUTED, fontSize = 11.sp)
             }
             Spacer(Modifier.height(14.dp))
         }
 
         SummaryLine("Cost", total.pts())
-        SummaryLine("Sold actual", balance.pts())
-        SummaryLine("Sold după", after.pts(), highlight = true)
+        SummaryLine("Current balance", balance.pts())
+        SummaryLine("Balance after", after.pts(), highlight = true)
         Spacer(Modifier.height(10.dp))
         Text(
-            if (isRaffle) "Punctele cheltuite pe bilete nu se returnează, indiferent de rezultatul extragerii."
-            else "Primești un cod unic, vizibil și offline în My Vouchers. Folosește-l la fața locului: ${r.redeemMethod.label.lowercase()}.",
+            if (isRaffle) "Points spent on tickets aren't refunded, whatever the result of the draw."
+            else "You'll get a unique code, available offline in My Vouchers. Use it on site: ${r.redeemMethod.label.lowercase()}.",
             color = MUTED, fontSize = 12.sp, lineHeight = 17.sp,
         )
         r.disclaimer?.let {
             Spacer(Modifier.height(6.dp))
-            Text("ⓘ $it", color = MUTED, fontSize = 11.sp, lineHeight = 16.sp)
+            Text(it, color = MUTED, fontSize = 11.sp, lineHeight = 16.sp)
         }
         Spacer(Modifier.height(18.dp))
         ActionButton(
-            if (busy) "SE PROCESEAZĂ…" else if (isRaffle) "CUMPĂR ${dialog.tickets} ${if (dialog.tickets == 1) "BILET" else "BILETE"}" else "CONFIRM CLAIM",
+            if (busy) "PROCESSING…" else if (isRaffle) "BUY ${dialog.tickets} ${if (dialog.tickets == 1) "TICKET" else "TICKETS"}" else "CONFIRM CLAIM",
             enabled = !busy && after >= 0,
             color = r.category.accent(),
             onClick = onConfirm,
         )
         Spacer(Modifier.height(10.dp))
-        GhostButton("ANULEAZĂ", onClick = onDismiss)
+        GhostButton("CANCEL", onClick = onDismiss)
     }
 }
 
@@ -382,7 +426,11 @@ private fun SuccessDialog(
     onDismiss: () -> Unit,
 ) {
     DarkDialog(onDismiss = onDismiss) {
-        Text("✓ $headline", color = GREEN, fontSize = 12.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.2.sp)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            LineIcon(LineIcons.Check, GREEN, size = 14.dp)
+            Spacer(Modifier.width(6.dp))
+            Text(headline, color = GREEN, fontSize = 12.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.2.sp)
+        }
         Spacer(Modifier.height(8.dp))
         Text(title, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold, lineHeight = 26.sp)
         Spacer(Modifier.height(16.dp))
@@ -400,8 +448,8 @@ private fun SuccessDialog(
         Spacer(Modifier.height(10.dp))
         Text(detail, color = MUTED, fontSize = 12.sp)
         Spacer(Modifier.height(18.dp))
-        ActionButton("VEZI ÎN MY VOUCHERS →", enabled = true, onClick = onOpenVouchers)
+        ActionButton("VIEW IN MY VOUCHERS →", enabled = true, onClick = onOpenVouchers)
         Spacer(Modifier.height(10.dp))
-        GhostButton("ÎNCHIDE", onClick = onDismiss)
+        GhostButton("CLOSE", onClick = onDismiss)
     }
 }
