@@ -1,0 +1,179 @@
+"""Run with python -m unittest -v test_management from the project directory."""
+import os
+import sqlite3
+import tempfile
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
+from io import BytesIO
+from pathlib import Path
+from unittest.mock import patch
+
+from fastapi.testclient import TestClient
+from PIL import Image
+
+
+class ManagementTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(tmp.cleanup)
+        cls.path = str(Path(tmp.name) / "test.db")
+        with patch.dict(os.environ, FESTIVAL_DB=cls.path):
+            import init_central_db as db
+            if db.DB_PATH != cls.path:
+                raise RuntimeError("Run these tests in a fresh Python process.")
+            import api
+        cls.db = db
+        cls.api = api
+        cls.client = TestClient(api.app, base_url="http://127.0.0.1:8000",
+                                client=("127.0.0.1", 50000),
+                                headers={"X-Festival-Admin": "1"})
+        cls.addClassCleanup(cls.client.close)
+
+    def setUp(self):
+        Path(self.path).unlink(missing_ok=True)
+        self.db.init_and_seed()
+
+    def ticket(self, key="PASS-0001"):
+        return next(t for t in self.client.get("/api/tickets").json() if t["pass_id"] == key)
+
+    def test_existing_database_migration(self):
+        with closing(sqlite3.connect(self.path)) as conn:
+            conn.execute("ALTER TABLE tickets DROP COLUMN sponsor_bitmap")
+            conn.execute("DROP TABLE sponsors")
+        self.db.migrate()
+        self.db.migrate()
+        self.assertEqual(len(self.client.get("/api/tickets").json()), 7)
+        self.assertEqual(self.ticket("PASS-0006")["sponsor_bitmap"], 2)
+        self.assertEqual(self.ticket("PASS-0006")["wristband_uid"], "04A1B2C3D4")
+
+    def test_int5_round_trip(self):
+        route = "/admin/tickets/PASS-0001/fingerprint"
+        values = list(range(-16, 16)) * 16
+        self.assertEqual(self.client.put(route, json={"values": values}).json(), {"stored_bytes": 320})
+        for bad in [values[:-1], values+[1], [True]*512, [1.5]*512, [-17]*512, [16]*512]:
+            self.assertEqual(self.client.put(route, json={"values": bad}).status_code, 422)
+        self.assertEqual(self.client.get(route).json()["values"], values)
+        self.assertNotIn("face_int5", self.ticket())
+        self.assertEqual(self.ticket()["has_fingerprint"], 1)
+        with closing(sqlite3.connect(self.path)) as conn:
+            data = conn.execute("SELECT face_int5 FROM ticket_identity").fetchone()[0]
+            self.assertEqual(len(data), 320)
+            self.assertEqual(data[0], 16 | (1 << 5))
+        self.assertEqual(self.client.delete(route).status_code, 200)
+        self.assertEqual(self.client.get(route).status_code, 404)
+
+    def test_thumbnail(self):
+        route = "/admin/tickets/PASS-0001/thumbnail"
+        for fmt in ("PNG", "JPEG", "WEBP", "JXL"):
+            image = BytesIO()
+            Image.new("RGB", (400, 800), "#00aa99").save(image, fmt)
+            self.assertEqual(self.client.put(route, content=image.getvalue()).status_code, 200)
+            result = self.client.get(route)
+            self.assertEqual(result.headers["content-type"], "image/jxl")
+            with Image.open(BytesIO(result.content)) as thumb:
+                self.assertEqual((thumb.format, thumb.size), ("JXL", (128, 256)))
+                thumb.load()
+            self.assertTrue(self.client.get(route+"?preview=true").content.startswith(b"\x89PNG"))
+        self.assertEqual(self.client.put(route, content=b"bad").status_code, 422)
+        self.assertEqual(self.client.put(route, content=b"a"*8388609).status_code, 413)
+        self.assertEqual(self.ticket()["has_thumbnail"], 1)
+        self.assertEqual(self.client.delete(route).status_code, 200)
+        self.assertEqual(self.ticket()["has_thumbnail"], 0)
+
+    def test_scans_and_midnight(self):
+        def scan(query):
+            return self.client.post("/api/validate", json={"query": query})
+        with patch.object(self.api, "festival_day", return_value="2026-07-10"):
+            self.assertEqual(scan("missing").status_code, 404)
+            self.assertFalse(scan("pass-0007").json()["allowed"])
+            self.assertEqual(self.ticket("PASS-0007")["scans_today"], 1)
+            with ThreadPoolExecutor(5) as pool:
+                results = list(pool.map(scan, ["CEI-880001", "BP26-PRE-0001", "PASS-0001"] * 4))
+            self.assertEqual(sorted(r.json()["ticket"]["scans_today"] for r in results), list(range(1, 13)))
+            self.assertEqual(self.ticket()["scans_today"], 12)
+        with patch.object(self.api, "festival_day", return_value="2026-07-11"):
+            self.assertEqual(self.ticket()["scans_today"], 0)
+            self.assertEqual(scan("pass-0001").json()["ticket"]["scans_today"], 1)
+
+    def test_sponsors(self):
+        new = self.client.post("/admin/sponsors", json={"name":"Test"}).json()
+        route = f"/admin/tickets/PASS-0001/sponsors/{new['bit']}"
+        self.assertEqual(self.client.put(route, json={"visited": True}).status_code, 200)
+        quest = {"pass_id": "PASS-0001", "quest_id": "Q_HYDRATION_HUB"}
+        self.client.post("/api/quests/complete", json=quest)
+        self.assertEqual(self.ticket()["sponsor_bitmap"], 9)
+        self.client.put(route, json={"visited": False})
+        self.assertEqual(self.ticket()["sponsor_bitmap"], 1)
+        self.assertEqual(self.ticket("PASS-0002")["sponsor_bitmap"], 0)
+
+    def test_seed_and_edit(self):
+        c = self.client
+        self.assertEqual(c.get("/").status_code, 200)
+        self.assertEqual(c.get("/assets/dashboard.js").status_code, 200)
+        self.assertEqual(c.post("/admin/seed", json={"count": 3}).json()["added"], 3)
+        data = {"full_name":"Updated", "tier":"GA", "status":"BLOCKED", "guardian_verified": False}
+        self.assertEqual(c.put("/admin/tickets/DEMO-0001", json=data,
+                               headers={"Origin":"http://127.0.0.1:8000"}).status_code, 200)
+        self.assertEqual(c.post("/admin/seed", json={"count": 3}).json()["skipped"], 3)
+        demo = self.ticket("DEMO-0001")
+        self.assertEqual(demo["full_name"], "Updated")
+        self.assertTrue(demo["has_thumbnail"] and demo["has_fingerprint"])
+        created = c.post("/api/tickets/register", json={"cei_ref":"abc","full_name":"New","dob":"2002-02-02"})
+        self.assertEqual(created.json()["ticket"]["pass_id"], "PASS-0008")
+        self.assertEqual(self.ticket("PASS-0008")["sponsor_bitmap"], 0)
+
+    def test_remove_user(self):
+        c = self.client
+        route = "/admin/tickets/PASS-0006"
+        c.post("/api/validate", json={"query":"PASS-0006"})
+        c.put(route+"/fingerprint", json={"values":[0]*512})
+        other = self.ticket()
+        self.assertEqual(c.delete(route, headers={"Origin":"https://example.net"}).status_code, 403)
+        self.assertEqual(c.delete(route+"?expected_created_at=0").status_code, 409)
+        created = self.ticket("PASS-0006")["created_at"]
+        self.assertEqual(c.delete(route+f"?expected_created_at={created}").status_code, 200)
+        self.assertEqual(c.delete(route).status_code, 404)
+        self.assertEqual(c.post("/api/validate", json={"query":"PASS-0006"}).status_code, 404)
+        self.assertEqual(self.ticket(), other)
+        with closing(sqlite3.connect(self.path)) as conn:
+            for table in ("tickets","wristbands","quest_completions","ticket_identity","ticket_scans"):
+                self.assertIsNone(conn.execute(f"SELECT 1 FROM {table} WHERE pass_id='PASS-0006'").fetchone())
+            self.assertEqual(conn.execute("SELECT seq, pass_id, wristband_uid, payload_json FROM events_log").fetchall(),
+                             [(1, None, None, "{}")])
+            self.assertEqual(conn.execute("PRAGMA foreign_key_check").fetchall(), [])
+
+    def test_pass_number_is_not_recycled(self):
+        c = self.client
+        self.assertEqual(c.delete("/admin/tickets/PASS-0007").status_code, 200)
+        self.db.migrate()
+        result = c.post("/api/tickets/register", json={"cei_ref":"abc","full_name":"New","dob":"2002-02-02"})
+        self.assertEqual(result.json()["ticket"]["pass_id"], "PASS-0008")
+
+    def test_remove_sponsor(self):
+        c = self.client
+        route = "/admin/sponsors/1"
+        c.put("/admin/tickets/PASS-0006/sponsors/2", json={"visited": True})
+        c.put("/admin/tickets/PASS-0001/sponsors/1", json={"visited": True})
+        self.assertEqual(c.delete(route, headers={"X-Festival-Admin":""}).status_code, 403)
+        self.assertEqual(c.delete(route, params={"expected_name":"Beach, Please!"}).status_code, 200)
+        self.assertEqual(c.delete(route).status_code, 404)
+        self.db.migrate()
+        c.post("/admin/seed", json={"count":1})
+        self.assertEqual([s["bit"] for s in c.get("/admin/sponsors").json()], [0,2])
+        self.assertEqual(self.ticket("PASS-0006")["sponsor_bitmap"], 4)
+        self.assertEqual(self.ticket()["sponsor_bitmap"], 0)
+        with closing(sqlite3.connect(self.path)) as conn:
+            self.assertEqual(conn.execute("SELECT sponsor_name FROM quests WHERE quest_id='Q_SUNSET_STAGE'").fetchone(), (None,))
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM quest_completions").fetchone(), (1,))
+        self.assertEqual(c.post("/admin/sponsors", json={"name":"New sponsor"}).json()["bit"], 1)
+        self.assertEqual(c.delete(route, params={"expected_name":"Beach, Please!"}).status_code, 409)
+        self.assertEqual(c.put("/admin/tickets/PASS-0001/sponsors/1",
+                              json={"visited":True,"expected_name":"Beach, Please!"}).status_code, 409)
+        self.assertEqual(self.ticket()["sponsor_bitmap"], 0)
+
+    def test_private_routes(self):
+        self.assertEqual(self.client.get("/admin/sponsors", headers={"Origin": "https://example.net"}).status_code, 403)
+        self.assertEqual(self.client.get("/admin/sponsors", headers={"X-Festival-Admin":""}).status_code, 403)
+        self.assertEqual(self.client.get("/admin/sponsors", headers={"Host":"example.net"}).status_code, 403)

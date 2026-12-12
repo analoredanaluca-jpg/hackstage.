@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Hackstage · Festival operations</title>
+  <link rel="stylesheet" href="/assets/dashboard.css">
+  <script defer src="/assets/dashboard.js"></script>
+</head>
+<body>
+  <aside>
+    <div class="brand"><svg viewBox="0 0 36 36" aria-hidden="true"><path fill="currentColor" d="M7 3h8l-3 11h10l3-11h8l-8 30h-8l3-12H10L7 33H0z"/><path fill="#192822" d="M13 16h6v3h-6z"/></svg>Hackstage</div>
+    <div class="group">Workspace</div>
+    <nav>
+      <button data-page="Tickets" class="selected"><i data-icon="ticket"></i>Tickets</button>
+      <button data-page="Sponsors"><i data-icon="store"></i>Sponsors</button>
+      <button data-page="Event log"><i data-icon="activity"></i>Event log</button>
+    </nav>
+    <div class="group">Tools</div>
+    <nav>
+      <button id="seed"><i data-icon="db"></i>Seed data</button>
+      <a href="/docs" target="_blank" rel="noopener"><i data-icon="code"></i>API docs<i data-icon="arrow"></i></a>
+    </nav>
+    <div id="connection"><span class="dot"></span><span id="health">Connecting…</span></div>
+  </aside>
+  <main>
+    <header>
+      <strong><i data-icon="wave"></i>Beach, Please! 2026</strong>
+      <span class="date"><i data-icon="calendar"></i><span id="date"></span></span>
+      <button class="icon" title="Refresh data" aria-label="Refresh data" id="refresh"><i data-icon="refresh"></i></button>
+    </header>
+    <div class="content">
+      <div class="line"><h1>Tickets</h1><button id="add" class="primary"></button></div>
+      <section id="metrics"></section>
+      <section class="panel">
+        <div class="toolbar">
+          <label class="search"><i data-icon="search"></i><input id="query" type="search" aria-label="Search tickets" placeholder="Search name, pass ID, code or CEI"></label>
+          <select id="status" aria-label="Filter by status"></select>
+          <select id="tier" aria-label="Filter by tier"></select>
+        </div>
+        <div class="scroll"><table><thead></thead><tbody></tbody></table></div>
+        <footer><span id="range"></span><button class="icon" id="prev" aria-label="Previous page"><i data-icon="left"></i></button><button class="icon" id="next" aria-label="Next page"><i data-icon="right"></i></button></footer>
+      </section>
+    </div>
+  </main>
+  <dialog><div class="line"><h2></h2><button class="icon" id="close" aria-label="Close dialog"><i data-icon="close"></i></button></div><div id="detail"></div></dialog>
+  <div id="notice" role="status" hidden></div>
+</body>
+</html>
