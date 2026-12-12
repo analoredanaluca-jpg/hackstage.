@@ -233,11 +233,15 @@ def delete_ticket(pass_id: str, expected_created_at: int | None = None):
     return {"ok": True, "pass_id": pass_id}
 
 
-def save_artifact(pass_id: str, artifact: Artifact, data: bytes | None):
+def save_artifact(pass_id: str, artifact: Artifact, data: bytes | None, create_only=False):
     column = COLUMNS[artifact]
     with transaction() as conn:
         if not conn.execute("SELECT 1 FROM tickets WHERE pass_id=?", (pass_id,)).fetchone():
             raise HTTPException(404, "Unknown pass.")
+        if create_only and conn.execute(
+            f"SELECT 1 FROM ticket_identity WHERE pass_id=? AND {column} IS NOT NULL", (pass_id,)
+        ).fetchone():
+            raise HTTPException(412, "Already stored.")
         conn.execute(f"""
             INSERT INTO ticket_identity(pass_id, {column}) VALUES (?, ?)
             ON CONFLICT(pass_id) DO UPDATE SET {column}=excluded.{column}
@@ -247,6 +251,10 @@ def save_artifact(pass_id: str, artifact: Artifact, data: bytes | None):
 
 @router.put("/tickets/{pass_id}/thumbnail")
 async def upload_thumbnail(pass_id: str, request: Request):
+    return await store_thumbnail(pass_id, request, request.headers.get("if-none-match") == "*")
+
+
+async def store_thumbnail(pass_id: str, request: Request, create_only: bool):
     body = bytearray()
     async for chunk in request.stream():
         if len(body) + len(chunk) > 8 * 1024 * 1024:
@@ -256,7 +264,7 @@ async def upload_thumbnail(pass_id: str, request: Request):
         data = await run_in_threadpool(make_thumbnail, bytes(body))
     except ValueError as exc:
         raise HTTPException(422, str(exc))
-    return await run_in_threadpool(save_artifact, pass_id, "thumbnail", data)
+    return await run_in_threadpool(save_artifact, pass_id, "thumbnail", data, create_only)
 
 
 class Fingerprint(BaseModel):

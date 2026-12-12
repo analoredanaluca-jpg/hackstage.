@@ -65,7 +65,8 @@ internal fun ScannerControls(
     onCacheAction: () -> Unit,
     onDismiss: () -> Unit,
     onSave: (String) -> Unit,
-    onQuery: (String) -> Unit
+    onQuery: (String) -> Unit,
+    showCache: Boolean = true
 ) {
     val settings = mode == ScannerDialog.Settings
     var confirmClear by remember { mutableStateOf(false) }
@@ -73,6 +74,7 @@ internal fun ScannerControls(
     val raw = value.trim().trimEnd('/')
     val input = when {
         !settings -> value.trim()
+        raw == "hackstage-gate.local" || raw == "hackstage-gate.local:8443" -> DEFAULT_SERVER
         "://" in raw -> raw
         else -> "http://$raw" + if (':' in raw) "" else ":8000"
     }
@@ -154,6 +156,8 @@ internal fun ScannerControls(
                             color = if (it == R.string.connected) ScanGreen else colors.error,
                             style = MaterialTheme.typography.bodyMedium)
                     }
+                }
+                if (settings && showCache) {
                     HorizontalDivider(Modifier.padding(vertical = 14.dp), color = colors.surfaceVariant)
                     if (clearFailed) Text(stringResource(R.string.clear_failed), color = colors.error)
                     if (cachePaused) Text(stringResource(R.string.cache_cleared),

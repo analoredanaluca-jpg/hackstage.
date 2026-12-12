@@ -62,7 +62,8 @@ data class TicketInfo(
     val status: String,
     val guardianVerified: Int,
     val wristbandUid: String? = null,
-    val photoUrl: String? = null
+    val photoUrl: String? = null,
+    val scansToday: Int? = null
 ) {
     val ageCode: String
         get() = if (ageBand == "ADULT_18_PLUS") "A" else "M"
@@ -74,7 +75,8 @@ data class ValidateResult(
     val reason: String,
     val ticket: TicketInfo? = null,
     val isHttpError: Boolean = false,
-    val httpStatus: Int? = null
+    val httpStatus: Int? = null,
+    val fromCache: Boolean = false
 ) {
     val canRegister: Boolean
         get() = !allowed && !needsGuardian && ticket == null &&
@@ -98,7 +100,7 @@ data class RegisterTicketResult(
 
 data class CheckInUiState(
     val state: CheckInState = CheckInState.IDLE,
-    val apiBaseUrl: String = "http://10.59.92.224:8000",
+    val apiBaseUrl: String = com.example.scannermemelc.DEFAULT_SERVER,
     val apiHealthy: Boolean? = null,
     val apiHealthDetail: String? = null,
     val precheckedIdInput: String = "",

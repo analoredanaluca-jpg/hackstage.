@@ -43,6 +43,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.painter.BitmapPainter
+import com.example.memelcscanare.loadPhotos
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.layout.ContentScale
@@ -94,6 +97,10 @@ class MainActivity : ComponentActivity() {
     }
     private val adapter by lazy { getSystemService(NfcManager::class.java)?.defaultAdapter }
     private val status = mutableStateOf(ScanStatus.Waiting)
+    private var photo by mutableStateOf<Painter?>(null)
+    private var photoStatus by mutableStateOf("")
+    private var counting by mutableStateOf(false)
+    private var scansToday by mutableStateOf<Int?>(null)
     private val ticket = mutableStateOf<TicketHolder?>(null)
     private val preferences by lazy { getSharedPreferences("scanner", MODE_PRIVATE) }
     private var currentLookup: Job? = null
@@ -230,6 +237,10 @@ class MainActivity : ComponentActivity() {
         currentLookup?.cancel()
         currentLookup = null
         ticket.value = null
+        photo = null
+        photoStatus = ""
+        scansToday = null
+        counting = false
         status.value = idleStatus
     }
 
@@ -239,12 +250,29 @@ class MainActivity : ComponentActivity() {
         status.value = ScanStatus.Loading
         val source = api
         currentLookup = lifecycleScope.launch {
-            val result = source.scan(input) { waitMs ->
+            val result = source.scan(input, onMatch = { match ->
+                ticket.value = match.holder
+                status.value = match.status
+                counting = match.holder != null
+                timer.postDelayed(clearTicket, 10_000L)
+                match.holder?.let { holder ->
+                    // Keep the cache responsive while the count and thumbnail load independently.
+                    photoStatus = "Se încarcă fotografia…"
+                    launch {
+                        val photos = loadPhotos(applicationContext, source.server, holder.passId)
+                        photo = photos.ticket?.let { BitmapPainter(it.asImageBitmap()) }
+                        photoStatus = when {
+                            photo != null -> ""
+                            photos.failed -> photos.message
+                            else -> "Fără fotografie"
+                        }
+                    }
+                }
+            }) { waitMs ->
                 withTimeoutOrNull(waitMs) { retryScan.receive() }
             }
-            ticket.value = result.holder
-            status.value = result.status
-            timer.postDelayed(clearTicket, 10_000L)
+            scansToday = result.scansToday
+            counting = false
         }
     }
 
@@ -314,6 +342,10 @@ class MainActivity : ComponentActivity() {
                 val scan = status.value
                 TicketScreen(
                     holder = ticket.value,
+                    photo = photo,
+                    photoStatus = photoStatus,
+                    scansToday = scansToday,
+                    counting = counting,
                     syncLabel = when (online) {
                         true -> "Online · "
                         false -> "Offline · "
@@ -359,6 +391,9 @@ fun TicketScreen(
     onSave: (String) -> Unit = {},
     onQuery: (String) -> Unit = {},
     photo: Painter? = null,
+    photoStatus: String = "",
+    scansToday: Int? = null,
+    counting: Boolean = false,
     status: ScanStatus = ScanStatus.Waiting
 ) {
     var dialog by remember { mutableStateOf<ScannerDialog?>(null) }
@@ -397,16 +432,29 @@ fun TicketScreen(
                     Modifier.fillMaxWidth().background(colors.surface, RoundedCornerShape(20.dp))
                         .padding(16.dp)
                 ) {
-                    Box(
-                        Modifier.size(80.dp, 108.dp).clip(RoundedCornerShape(10.dp))
-                            .background(colors.surfaceVariant),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        if (holder == null || photo == null) {
-                            Icon(painterResource(R.drawable.ic_photo), null, Modifier.size(32.dp),
-                                tint = colors.onSurfaceVariant)
-                        } else {
-                            Image(photo, holder.name, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+                        Box(
+                            Modifier.size(100.dp, 126.dp).clip(RoundedCornerShape(14.dp))
+                                .background(colors.surfaceVariant),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (holder == null || photo == null) {
+                                Icon(painterResource(R.drawable.ic_photo), null, Modifier.size(32.dp),
+                                    tint = colors.onSurfaceVariant)
+                            } else {
+                                Image(photo, holder.name, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+                            }
+                        }
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text("Scanări azi", color = colors.onSurfaceVariant, style = MaterialTheme.typography.labelLarge)
+                            Text(if (counting) "…" else scansToday?.toString() ?: "—", color = colors.primary,
+                                style = MaterialTheme.typography.headlineMedium)
+                            if (!counting && holder != null && scansToday == null) {
+                                Text("Număr neconfirmat", color = colors.error, style = MaterialTheme.typography.bodySmall)
+                            }
+                            if (photoStatus.isNotEmpty()) {
+                                Text(photoStatus, color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                            }
                         }
                     }
                     Spacer(Modifier.height(16.dp))

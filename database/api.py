@@ -50,6 +50,7 @@ def age_code_for_band(age_band: str) -> str:
 
 class ValidateRequest(BaseModel):
     query: str
+    scan_id: uuid.UUID | None = None
 
 
 class BindRequest(BaseModel):
@@ -98,6 +99,23 @@ def list_tickets():
     return [dict(r) for r in rows]
 
 
+class PortraitStatusRequest(BaseModel):
+    cei_ref: str
+
+
+@app.post("/api/tickets/portrait-status")
+def portrait_status(req: PortraitStatusRequest):
+    conn = get_connection()
+    try:
+        found = conn.execute("""
+            SELECT 1 FROM tickets t JOIN ticket_identity i USING(pass_id)
+            WHERE UPPER(t.cei_ref) = ? AND i.thumbnail_jxl IS NOT NULL
+        """, (req.cei_ref.strip().upper(),)).fetchone()
+        return {"has_thumbnail": bool(found)}
+    finally:
+        conn.close()
+
+
 @app.post("/api/validate")
 def validate_ticket(req: ValidateRequest):
     q = req.query.strip().upper()
@@ -115,11 +133,22 @@ def validate_ticket(req: ValidateRequest):
         if not row:
             raise HTTPException(404, "Ticket, pass_id, or CEI not found")
         t = dict(row)
-        t["scans_today"] = conn.execute("""
-            INSERT INTO ticket_scans VALUES (?, ?, 1)
-            ON CONFLICT(pass_id, scan_date) DO UPDATE SET scan_count = scan_count + 1
-            RETURNING scan_count
-        """, (t["pass_id"], festival_day())).fetchone()[0]
+        # A lost response must not turn a retry into a second visit.
+        first = req.scan_id is None or conn.execute(
+            "INSERT OR IGNORE INTO scan_receipts VALUES (?, ?)", (str(req.scan_id), t["pass_id"])
+        ).rowcount
+        day = festival_day()
+        if first:
+            conn.execute("""
+                INSERT INTO ticket_scans VALUES (?, ?, 1)
+                ON CONFLICT(pass_id, scan_date) DO UPDATE SET scan_count = scan_count + 1
+            """, (t["pass_id"], day))
+        elif conn.execute("SELECT pass_id FROM scan_receipts WHERE scan_id=?",
+                          (str(req.scan_id),)).fetchone()[0] != t["pass_id"]:
+            raise HTTPException(409, "Scan already recorded for a different pass")
+        count = conn.execute("SELECT scan_count FROM ticket_scans WHERE pass_id=? AND scan_date=?",
+                             (t["pass_id"], day)).fetchone()
+        t["scans_today"] = count[0] if count else 0
     if t["status"] == "REFUNDED" or t["status"] == "BLOCKED":
         return {"allowed": False, "needs_guardian": False, "reason": f"Ticket status is {t['status']}", "ticket": t}
 
@@ -331,22 +360,19 @@ def register_mock_ticket(req: RegisterMockTicketRequest):
 
 # Gate devices only need thumbnails. Keep dashboard operations local.
 from fastapi import Depends, Request
-from admin import upload_thumbnail, read_artifact
+from admin import store_thumbnail, read_artifact
 
 
-def require_photo_access(request: Request):
-    key = os.environ.get("FESTIVAL_PHOTO_KEY", "")
-    if request.url.scheme != "https" or not key or not hmac.compare_digest(
-        request.headers.get("X-Gate-Photo-Key", "").encode(), key.encode()
-    ):
-        raise HTTPException(403, "Use HTTPS and a configured photo key")
+def require_photo_https(request: Request):
+    if request.url.scheme != "https":
+        raise HTTPException(403, "Use HTTPS for photos")
 
 
-@app.get("/api/tickets/{pass_id}/photo", dependencies=[Depends(require_photo_access)])
+@app.get("/api/tickets/{pass_id}/photo", dependencies=[Depends(require_photo_https)])
 def gate_photo(pass_id: str):
     return read_artifact(pass_id, "thumbnail", preview=True)
 
 
-@app.put("/api/tickets/{pass_id}/photo", dependencies=[Depends(require_photo_access)])
+@app.put("/api/tickets/{pass_id}/photo", dependencies=[Depends(require_photo_https)])
 async def store_gate_photo(pass_id: str, request: Request):
-    return await upload_thumbnail(pass_id, request)
+    return await store_thumbnail(pass_id, request, create_only=True)

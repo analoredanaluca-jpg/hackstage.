@@ -22,7 +22,7 @@ class ProxyTest(unittest.TestCase):
 
     def verify_gate_photo(self):
         with tempfile.TemporaryDirectory() as folder, patch.dict(
-            os.environ, FESTIVAL_DB=str(Path(folder) / "fixture.db"), FESTIVAL_PHOTO_KEY="fixture"
+            os.environ, FESTIVAL_DB=str(Path(folder) / "fixture.db")
         ):
             import init_central_db as db
             self.assertEqual(db.DB_PATH, os.environ["FESTIVAL_DB"])
@@ -31,17 +31,19 @@ class ProxyTest(unittest.TestCase):
             path = "/api/tickets/PASS-0001/photo"
             with TestClient(gate, base_url="https://gate", client=("192.168.1.3", 5500)) as client:
                 self.assertEqual(client.get("/admin/tickets").status_code, 403)
-                self.assertEqual(client.get(path).status_code, 403)
-                client.headers["X-Gate-Photo-Key"] = "fixture"
                 self.assertEqual(client.get(path).status_code, 404)
                 data = BytesIO()
                 Image.new("RGB", (400, 500), "purple").save(data, "JPEG")
                 self.assertEqual(client.put(path, content=data.getvalue()).status_code, 200)
+                self.assertEqual(client.put(path, content=data.getvalue(),
+                                            headers={"If-None-Match": "*"}).status_code, 412)
                 response = client.get(path)
                 self.assertEqual(response.status_code, 200)
                 self.assertEqual(response.headers["cache-control"], "no-store")
                 self.assertEqual(Image.open(BytesIO(response.content)).size, (205, 256))
                 self.assertEqual(client.delete(path).status_code, 405)
+            with TestClient(gate, base_url="https://gate", client=("192.168.9.3", 5500)) as outside:
+                self.assertEqual(outside.get(path).status_code, 403)
 
 
 if __name__ == "__main__":

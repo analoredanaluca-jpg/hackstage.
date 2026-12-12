@@ -3,6 +3,7 @@
 import android.nfc.NdefRecord
 import android.nfc.Tag
 import android.nfc.tech.Ndef
+import com.example.memelcscanare.gateJson
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -10,11 +11,10 @@ import org.json.JSONException
 import org.json.JSONObject
 import java.io.File
 import java.io.IOException
-import java.net.HttpURLConnection
 import java.net.URI
-import java.net.URL
+import java.util.UUID
 
-internal const val DEFAULT_SERVER = "http://10.59.92.224:8000"
+internal const val DEFAULT_SERVER = "https://hackstage-gate.local:8443"
 
 internal fun validServer(value: String): Boolean = runCatching {
     val uri = URI(value)
@@ -24,7 +24,12 @@ internal fun validServer(value: String): Boolean = runCatching {
 }.getOrDefault(false)
 
 internal data class Lookup(val query: String? = null, val uid: String? = null)
-internal data class ResultCard(val status: ScanStatus, val holder: TicketHolder? = null)
+internal data class ResultCard(
+    val status: ScanStatus,
+    val holder: TicketHolder? = null,
+    val scansToday: Int? = null,
+    val validated: Boolean = false
+)
 
 internal fun readTag(tag: Tag): Lookup {
     val uid = tag.id?.joinToString("") { "%02X".format(it) }?.ifEmpty { null }
@@ -74,30 +79,17 @@ internal class FestivalApi(val server: String, cacheFile: File? = null) {
     }
 
     private fun request(path: String, body: JSONObject? = null): String? {
-        val connection = URL(server + path).openConnection() as HttpURLConnection
-        try {
-            connection.connectTimeout = if (path == "/health") 1500 else 2500
-            connection.readTimeout = when (path) {
-                "/health" -> 1500
-                "/api/tickets" -> 10000
-                else -> 3500
-            }
-            connection.instanceFollowRedirects = false
-            connection.useCaches = false
-            connection.setRequestProperty("Accept", "application/json")
-            if (body != null) {
-                connection.requestMethod = "POST"
-                connection.doOutput = true
-                connection.setRequestProperty("Content-Type", "application/json")
-                connection.outputStream.use { it.write(body.toString().toByteArray()) }
-            }
-            return when (connection.responseCode) {
-                200 -> connection.inputStream.bufferedReader().use { it.readText() }
+        val timeout = when (path) {
+            "/health" -> 2500
+            "/api/tickets" -> 10000
+            else -> 3500
+        }
+        return gateJson(server + path, body, timeout).use {
+            when (it.code) {
+                200 -> it.body?.string() ?: throw ServerError()
                 404 -> null
                 else -> throw ServerError()
             }
-        } finally {
-            connection.disconnect()
         }
     }
 
@@ -105,21 +97,50 @@ internal class FestivalApi(val server: String, cacheFile: File? = null) {
         .getOrDefault(false)
 
     // Never wait for health or a full snapshot before the first attempt.
-    suspend fun scan(input: Lookup, waitForNetwork: suspend (Long) -> Unit): ResultCard {
+    suspend fun scan(
+        input: Lookup,
+        onMatch: (ResultCard) -> Unit = {},
+        waitForNetwork: suspend (Long) -> Unit
+    ): ResultCard {
+        val scanId = UUID.randomUUID().toString()
         val started = System.nanoTime()
-        var result = withContext(Dispatchers.IO) { lookup(input) }
+        var result = withContext(Dispatchers.IO) { lookup(input, scanId) }
         for (pause in listOf(400L, 1_200L, 3_600L)) {
             if (result.status != ScanStatus.Offline && result.status != ScanStatus.ServerError) break
             val remaining = 5_500L - (System.nanoTime() - started) / 1_000_000L
             if (remaining <= 0L) break
             waitForNetwork(minOf(pause, remaining))
-            result = withContext(Dispatchers.IO) { lookup(input) }
+            result = withContext(Dispatchers.IO) { lookup(input, scanId) }
+        }
+        onMatch(result)
+        val holder = result.holder
+        // Live validation counts once already. Cache hits and band GETs are read-only.
+        if (holder != null && !result.validated) {
+            val count = withContext(Dispatchers.IO) {
+                try {
+                    val ticket = validate(holder.passId, scanId)?.optJSONObject("ticket")
+                    if (ticket?.optString("pass_id") == holder.passId) ticket.today() else null
+                } catch (_: IOException) {
+                    null
+                } catch (_: JSONException) {
+                    null
+                } catch (_: SecurityException) {
+                    null
+                }
+            }
+            return result.copy(scansToday = count)
         }
         return result
     }
 
-    fun lookup(input: Lookup): ResultCard = try {
-        cache?.find(input) ?: resolve(input)
+    private fun validate(query: String, scanId: String): JSONObject? =
+        request("/api/validate", JSONObject().put("query", query).put("scan_id", scanId))
+            ?.let { JSONObject(it) }
+
+    private fun JSONObject.today() = optInt("scans_today", -1).takeIf { it >= 0 }
+
+    fun lookup(input: Lookup, scanId: String = UUID.randomUUID().toString()): ResultCard = try {
+        cache?.find(input) ?: resolve(input, scanId)
     } catch (_: ServerError) {
         ResultCard(ScanStatus.ServerError)
     } catch (_: IOException) {
@@ -130,17 +151,18 @@ internal class FestivalApi(val server: String, cacheFile: File? = null) {
         ResultCard(ScanStatus.Offline)
     }
 
-    private fun resolve(input: Lookup): ResultCard {
+    private fun resolve(input: Lookup, scanId: String): ResultCard {
         if (input.query != null) {
-            val data = request("/api/validate", JSONObject().put("query", input.query))?.let { JSONObject(it) }
+            val data = validate(input.query, scanId)
             if (data != null) {
                 val status = when {
                     data.getBoolean("needs_guardian") -> ScanStatus.Guardian
                     data.getBoolean("allowed") -> ScanStatus.Success
                     else -> ScanStatus.Denied
                 }
-                return ResultCard(status, data.optJSONObject("ticket")?.toHolder()
-                    ?: if (status == ScanStatus.Success) throw JSONException("Missing ticket") else null)
+                val ticket = data.optJSONObject("ticket")
+                if (ticket == null && status == ScanStatus.Success) throw JSONException("Missing ticket")
+                return ResultCard(status, ticket?.toHolder(), ticket?.today(), validated = true)
             }
         }
         val uid = input.uid ?: return ResultCard(

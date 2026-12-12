@@ -26,7 +26,9 @@ class CheckInViewModel : ViewModel() {
         _uiState.update { it.copy(apiHealthDetail = "Pinging $baseUrl/health...") }
         viewModelScope.launch {
             val result = GateApiClient.checkHealth(baseUrl)
-            _uiState.update { it.copy(apiHealthy = result.ok, apiHealthDetail = result.detail) }
+            _uiState.update {
+                if (it.apiBaseUrl == baseUrl) it.copy(apiHealthy = result.ok, apiHealthDetail = result.detail) else it
+            }
         }
     }
 
@@ -204,11 +206,13 @@ class CheckInViewModel : ViewModel() {
         _uiState.update { it.copy(errorMessage = error) }
     }
 
+    private var currentScanId = ""
+
     fun retryDbCheck() {
         val query = _uiState.value.scannedQuery
         if (query.isBlank()) return
         _uiState.update { it.copy(isLoading = true, errorMessage = null) }
-        validateCurrentGuest(query)
+        validateCurrentGuest(query, currentScanId)
     }
 
     fun cosignGuardian() {
@@ -222,15 +226,17 @@ class CheckInViewModel : ViewModel() {
         }
     }
 
-    private fun validateCurrentGuest(query: String) {
+    private fun validateCurrentGuest(query: String, scanId: String = java.util.UUID.randomUUID().toString()) {
+        currentScanId = scanId
         val baseUrl = _uiState.value.apiBaseUrl
         viewModelScope.launch {
             val result = GateApiClient.validate(
                 baseUrl = baseUrl,
-                query = query
+                query = query,
+                scanId = scanId
             )
             _uiState.update { current ->
-                if (current.state != CheckInState.DB_CHECK || current.scannedQuery != query) return@update current
+                if (currentScanId != scanId || current.state != CheckInState.DB_CHECK || current.scannedQuery != query) return@update current
                 if (result.allowed) {
                     current.copy(
                         state = CheckInState.PHOTO_REVIEW,
@@ -264,7 +270,7 @@ class CheckInViewModel : ViewModel() {
                                 "Offline cache: ${cachedMatch.status}"
                             },
                             ticket = cachedMatch,
-                            isHttpError = false
+                            fromCache = true
                         )
                         if (fallbackAllowed) {
                             current.copy(

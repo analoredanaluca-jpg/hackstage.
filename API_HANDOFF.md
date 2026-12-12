@@ -1,13 +1,13 @@
 ﻿# Festival Central DB API handoff for the Android scanner
 
-The scanner uses FastAPI over HTTP. Its default base URL is `http://10.59.92.224:8000`. The client sends JSON without an API key or authorization header. The current integration only reads data. A green result can mean a ticket is eligible for wristband binding or a band is already active. Neither result creates a check-in.
+The default gate is `https://hackstage-gate.local:8443`. Each recognized ticket or band scan calls `POST /api/validate` once, including cache hits. This changes **Scans Today** on the ticket. Only binding changes check-in status. Retries reuse a UUID in `scan_id` for deduplication on the updated API. A cached match remains visible offline with an unconfirmed count. Offline reads are not replayed.
 
 ## Connect from another client
 
-The client must be able to reach the server on TCP port 8000. Use the same reachable LAN or hotspot as the server. The address can change. Replace the base URL in these PowerShell examples if needed.
+Use a seeded local demo server for the following PowerShell examples. Validation changes the counter.
 
 ```powershell
-$base = 'http://10.59.92.224:8000'
+$base = 'http://127.0.0.1:8000'
 Invoke-RestMethod "$base/health" -TimeoutSec 5
 
 $body = @{ query = 'PASS-0001' } | ConvertTo-Json
@@ -19,11 +19,11 @@ $uid = '04A1B2C3D4'
 Invoke-RestMethod "$base/api/band/$uid" -TimeoutSec 5 | Select-Object pass_id, tier, state, status
 ```
 
-The health check should return `{"ok":true}`. Open `http://10.59.92.224:8000/docs` for the live Swagger interface.
+The health check should return `{"ok":true}`. Open `http://127.0.0.1:8000/docs` for the live Swagger interface.
 
 ## Change the server on the phone
 
-1. Open **Setări dezvoltator** and edit **Adresă API**. A bare IP uses HTTP and port 8000. An explicit URL must include the port if it differs from the protocol default. Omit endpoint paths, credentials and query parameters.
+1. Open **Setări scanner** and edit **Adresă API**. A bare IP uses HTTP and port 8000. An explicit URL must include the port if it differs from the protocol default. Omit endpoint paths, credentials and query parameters.
 2. Tap **Testează conexiunea**. This sends `GET /health` to the edited address.
 3. Tap **Salvează** to persist the address. Testing alone does not save it. **Adresă implicită** restores the default in the editor.
 4. Open **Cod manual**, enter `PASS-0001` and tap **Verifică** to test without an NFC tag.
@@ -38,7 +38,7 @@ Open the gear and select **Șterge cache-ul de bilete** to delete the local snap
 
 The scanner checks GET /health every five seconds while visible. A separate task refreshes tickets on foreground entry, Wi-Fi availability, server recovery and every 60 seconds. Scheduled downloads yield to an active lookup. A cache miss immediately contacts the server even when health is unknown or offline and a download is running. Transient network or server failures trigger up to three automatic retries of that scan. Reconnection can wake a waiting retry immediately. A definitive denial or 404 is not retried. This also covers a phone hosting a hotspot. A failed refresh retains the last complete snapshot and retries after 15 seconds. Refunds or new check-ins may be missing until the next successful refresh.
 
-A matching local record returns immediately, including when denied. Only unbound PRECHECKED adults and verified 15–17-year-olds are eligible. An unverified minor gets the guardian warning. A wristband lookup requires CHECKED_IN and an ACTIVE band_state. Unknown identifiers fall through to the read-only API calls below.
+A matching local record returns immediately, including when denied. Only unbound PRECHECKED adults and verified 15–17-year-olds are eligible. An unverified minor gets the guardian warning. A wristband lookup requires CHECKED_IN and an ACTIVE band_state. Unknown identifiers fall through to the API calls below.
 
 The scanner displays local error codes. E101–E103 cover NFC read, disabled and unavailable errors. E403 requires guardian verification, E409 means denied, E404 means unknown, E500 means an unexpected HTTP status, E501 means refresh failed, E502 means invalid response and E503 means unreachable.
 
@@ -73,7 +73,7 @@ Evaluate `needs_guardian` first. If true, show the guardian warning. Otherwise `
 
 The response fields are at the JSON root. Check that `wristband_uid` matches the physical UID case-insensitively. Show green only when both `state == "ACTIVE"` and `status == "CHECKED_IN"`. A UID mismatch is an invalid response.
 
-Both flows map `full_name` to **Nume**, `pass_id` to **ID**, and `tier` to **Bilet**. The API does not supply a CNP or photo. A CEI reference is a lookup key and must not be presented as a CNP.
+Both flows map `full_name` to **Nume**, `pass_id` to **ID**, and `tier` to **Bilet**. Scanners fetch the thumbnail with `GET /api/tickets/{pass_id}/photo` over HTTPS without credentials. A 404 means no photo. A 403 can indicate an outdated gate service, a disallowed network or a non-HTTPS request. The read-only `POST /api/tickets/portrait-status` accepts `cei_ref` and returns `has_thumbnail`. Older gateways use the flag in the ticket snapshot. A CEI reference is a lookup key and must not be presented as a CNP.
 
 ## Seeded test cases
 
@@ -90,7 +90,7 @@ Manual entry always validates a ticket. Test a UID with the band request above o
 
 ## Implementation and troubleshooting
 
-- [FestivalApi.kt](app/src/main/java/com/example/scannermemelc/FestivalApi.kt) contains the default address, NFC decoding, HTTP client and response mapping. It uses HttpURLConnection and JSONObject, a 2.5-second connect timeout and a 3.5-second read timeout per request. Redirects and HTTP response caching are disabled. The ticket list uses a 10-second read timeout.
+- [FestivalApi.kt](app/src/main/java/com/example/scannermemelc/FestivalApi.kt) contains the default address, NFC decoding, HTTP client and response mapping. It uses shared OkHttp transport, a 2.5-second connect timeout and a 3.5-second deadline for validation. Redirects and HTTP response caching are disabled. The ticket list uses a 10-second deadline.
 - [MainActivity.kt](app/src/main/java/com/example/scannermemelc/MainActivity.kt) runs lookups on Dispatchers.IO. A new scan, manual reset or pause cancels the previous UI lookup. The ten-second reset starts when the result appears. Sound and vibration signal tag detection before the server decides.
 - [ScannerControls.kt](app/src/main/java/com/example/scannermemelc/ScannerControls.kt) implements server settings, health testing and manual entry.
 - [AndroidManifest.xml](app/src/main/AndroidManifest.xml) declares internet and local network access. On Android API 37 and above, grant local network access when prompted. The [debug manifest](app/src/debug/AndroidManifest.xml) allows cleartext HTTP. Use HTTPS for release and avoid logging attendee data.
@@ -104,5 +104,5 @@ Manual entry always validates a ticket. Test a UID with the band request above o
 
 ## Boundary for future check-in work
 
-The current scanner never calls `POST /api/bind`. That endpoint associates a physical wristband UID with a pass, marks it checked in, logs the event and returns an `nfc_payload` to write onto the tag. Treat binding as a separate, explicitly authorized workflow. Before implementing it, plan recovery for a successful database update followed by a failed NFC write. Keep guardian verification intact. Use the read-only examples above for connectivity tests.
+The current scanner never calls `POST /api/bind`. That endpoint associates a physical wristband UID with a pass, marks it checked in, logs the event and returns an `nfc_payload` to write onto the tag. Treat binding as a separate, explicitly authorized workflow. Before implementing it, plan recovery for a successful database update followed by a failed NFC write. Keep guardian verification intact. Use GET /health for connectivity tests.
 
