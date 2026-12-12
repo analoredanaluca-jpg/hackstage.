@@ -1,0 +1,82 @@
+package com.example.memelcscanare
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class GateCheckInUnitTest {
+
+    @Test
+    fun parseMrz_extractsTd1IdCardFields() {
+        val td1 = """
+            IDROUAB123456<4<<<<<<<<<<<<<<<
+            0304124M3005152ROU<<<<<<<<<<<8
+            POPESCU<<ANDREI<<<<<<<<<<<<<<<
+        """.trimIndent()
+
+        val parsed = parseMrz(td1)
+        assertNotNull(parsed)
+        assertEquals("AB123456", parsed?.documentNumber)
+        assertEquals("030412", parsed?.birthDate)
+        assertEquals("300515", parsed?.expiryDate)
+    }
+
+    @Test
+    fun parseMrz_extractsTd3PassportFields() {
+        val td3 = """
+            P<ROUPOPESCU<<ANDREI<<<<<<<<<<<<<<<<<<<<<<<<
+            0598765432ROU9805151M3005152<<<<<<<<<<<<<<04
+        """.trimIndent()
+
+        val parsed = parseMrz(td3)
+        assertNotNull(parsed)
+        assertEquals("059876543", parsed?.documentNumber)
+        assertEquals("980515", parsed?.birthDate)
+        assertEquals("300515", parsed?.expiryDate)
+    }
+
+    @Test
+    fun parseMrz_returnsNullForNonMrzText() {
+        assertNull(parseMrz("HELLO WORLD\nFESTIVAL TICKET"))
+    }
+
+    @Test
+    fun ticketInfo_ageCodeMatchesApiSpec() {
+        val adult = TicketInfo(
+            passId = "PASS-0001",
+            ticketCode = "BP26-PRE-0001",
+            ceiRef = "CEI-880001",
+            fullName = "Popescu Andrei",
+            dob = "2003-04-12",
+            ageBand = "ADULT_18_PLUS",
+            tier = "GA",
+            status = "PRECHECKED",
+            guardianVerified = 1
+        )
+        val minor = adult.copy(passId = "PASS-0003", ageBand = "MINOR_15_17", guardianVerified = 0)
+
+        assertEquals("A", adult.ageCode)
+        assertEquals("M", minor.ageCode)
+    }
+
+    @Test
+    fun viewModel_idFirstAndResetTransitions() {
+        val vm = CheckInViewModel()
+        assertEquals(CheckInState.IDLE, vm.uiState.value.state)
+
+        vm.updateApiBaseUrl("http://192.168.1.50:8000")
+        vm.startIdMrzScan()
+        assertEquals(CheckInState.ID_MRZ_SCAN, vm.uiState.value.state)
+
+        vm.fillTestMrzAndProceed()
+        assertEquals(CheckInState.ID_CHIP_READ, vm.uiState.value.state)
+        assertNotNull(vm.uiState.value.mrzData)
+        assertTrue(vm.uiState.value.mrzData!!.documentNumber.isNotBlank())
+
+        vm.resetToIdle()
+        assertEquals(CheckInState.IDLE, vm.uiState.value.state)
+        assertEquals("http://192.168.1.50:8000", vm.uiState.value.apiBaseUrl)
+    }
+}

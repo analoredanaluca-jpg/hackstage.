@@ -1,0 +1,871 @@
+package com.example.memelcscanare
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Badge
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Nfc
+import androidx.compose.material.icons.filled.QrCodeScanner
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SuggestionChip
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+
+@Composable
+fun CheckInScreen(
+    ceiStatus: String,
+    uiState: CheckInUiState,
+    hasCameraPermission: Boolean,
+    hasLocalNetworkPermission: Boolean,
+    onRequestCameraPermission: () -> Unit,
+    onRequestLocalNetworkPermission: () -> Unit,
+    onApiBaseUrlChange: (String) -> Unit,
+    onCheckHealth: () -> Unit,
+    onResetToIdle: () -> Unit,
+    onStartIdMrzScan: () -> Unit,
+    onStartManualLookup: () -> Unit,
+    onStartRegisterTicket: () -> Unit,
+    onTicketQrScanned: (String) -> Unit,
+    onPhotoMatch: () -> Unit,
+    onOpenScanner: () -> Unit,
+    onRegisterFormChange: (ceiRef: String, fullName: String, dob: String, tier: String, guardianVerified: Boolean) -> Unit,
+    onSubmitRegisterTicket: () -> Unit,
+    onManualInputChange: (String) -> Unit,
+    onSelectManualTicket: (TicketInfo) -> Unit,
+    onSubmitManualQuery: () -> Unit,
+    onMrzCaptured: (MrzData) -> Unit,
+    onFillTestMrz: () -> Unit,
+    onStartDocumentCheck: () -> Unit,
+    onDocumentChange: (DocumentCheck) -> Unit,
+    onConfirmDocument: () -> Unit,
+    onRetryDbCheck: () -> Unit,
+    onCosignGuardian: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        // Header + API Base URL + Reset to IDLE
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column {
+                Text(
+                    text = "Gate Check-In",
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "State: ${uiState.state.name}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+            OutlinedButton(onClick = onResetToIdle) {
+                Icon(
+                    imageVector = Icons.Default.Refresh,
+                    contentDescription = "Reset",
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.size(6.dp))
+                Text("Reset")
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            OutlinedTextField(
+                value = uiState.apiBaseUrl,
+                enabled = uiState.state == CheckInState.IDLE,
+                onValueChange = onApiBaseUrlChange,
+                label = { Text("API Base URL") },
+                singleLine = true,
+                modifier = Modifier.weight(1f)
+            )
+            OutlinedButton(onClick = onCheckHealth) {
+                val label = when (uiState.apiHealthy) {
+                    true -> "API OK"
+                    false -> "API Down"
+                    null -> "Ping"
+                }
+                Text(label)
+            }
+        }
+        if (!hasLocalNetworkPermission) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Local network permission required on Android 17 to reach LAN API.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.weight(1f)
+                )
+                Spacer(modifier = Modifier.size(8.dp))
+                OutlinedButton(onClick = onRequestLocalNetworkPermission) {
+                    Text("Allow LAN")
+                }
+            }
+        }
+        if (!uiState.apiHealthDetail.isNullOrBlank()) {
+            Text(
+                text = uiState.apiHealthDetail,
+                style = MaterialTheme.typography.bodySmall,
+                color = if (uiState.apiHealthy == false) {
+                    MaterialTheme.colorScheme.error
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                }
+            )
+        }
+
+        HorizontalDivider()
+
+        // Main State Machine Content
+        when (uiState.state) {
+            CheckInState.IDLE -> {
+                Column(
+                    Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Button(onClick = onOpenScanner, modifier = Modifier.fillMaxWidth().height(56.dp)) {
+                        Icon(Icons.Default.Nfc, contentDescription = null)
+                        Spacer(Modifier.size(10.dp))
+                        Text("Wristband scanner")
+                    }
+                    IdleContent(
+                        onStartIdMrzScan = {
+                            if (hasCameraPermission) onStartIdMrzScan() else onRequestCameraPermission()
+                        },
+                        onStartManualLookup = onStartManualLookup,
+                        onStartRegisterTicket = onStartRegisterTicket
+                    )
+                    OutlinedButton(onClick = onStartDocumentCheck, modifier = Modifier.fillMaxWidth()) {
+                        Text("Check ID, passport or residence permit manually")
+                    }
+                }
+            }
+
+            CheckInState.DOCUMENT_CHECK -> {
+                DocumentCheckContent(
+                    check = requireNotNull(uiState.documentCheck),
+                    onChange = onDocumentChange,
+                    onConfirm = onConfirmDocument,
+                    onCancel = onResetToIdle
+                )
+            }
+
+            CheckInState.TICKET_QR_SCAN -> {
+                if (hasCameraPermission) {
+                    QrCodeScannerView(
+                        onQrScanned = onTicketQrScanned,
+                        onCancel = onResetToIdle,
+                        modifier = Modifier.weight(1f)
+                    )
+                } else {
+                    CameraPermissionRequiredCard(onRequestCameraPermission, onResetToIdle)
+                }
+            }
+
+            CheckInState.ID_MRZ_SCAN -> {
+                OutlinedButton(onClick = onStartDocumentCheck, modifier = Modifier.fillMaxWidth()) {
+                    Text("No chip or unreadable document? Check manually")
+                }
+                if (uiState.regTicketCode.isNotBlank()) Text("Ticket scanned. Scan the attendee’s ID.")
+                if (hasCameraPermission) {
+                    MrzScannerView(
+                        onMrzCaptured = onMrzCaptured,
+                        onManualTestFill = onFillTestMrz,
+                        onCancel = onResetToIdle,
+                        modifier = Modifier.weight(1f)
+                    )
+                } else {
+                    CameraPermissionRequiredCard(
+                        onRequestPermission = onRequestCameraPermission,
+                        onCancel = onResetToIdle
+                    )
+                }
+            }
+
+            CheckInState.ID_CHIP_READ -> {
+                CeiNfcContent(
+                    mrzData = uiState.mrzData,
+                    status = ceiStatus,
+                    onManualCheck = onStartDocumentCheck,
+                    onCancel = onResetToIdle
+                )
+            }
+
+            CheckInState.MANUAL_LOOKUP -> {
+                PrecheckedIdContent(
+                    input = uiState.precheckedIdInput,
+                    tickets = uiState.precheckedTickets,
+                    isLoadingTickets = uiState.isLoadingTickets,
+                    errorMessage = uiState.errorMessage,
+                    onInputChange = onManualInputChange,
+                    onSelectTicket = onSelectManualTicket,
+                    onSubmit = onSubmitManualQuery,
+                    onCancel = onResetToIdle,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+
+            CheckInState.DB_CHECK -> {
+                ValidateContent(
+                    isLoading = uiState.isLoading,
+                    scannedQuery = uiState.scannedQuery,
+                    ceiReadResult = uiState.ceiReadResult,
+                    validateResult = uiState.validateResult,
+                    errorMessage = uiState.errorMessage,
+                    onRetry = onRetryDbCheck,
+                    onRegisterTicket = onStartRegisterTicket,
+                    onCosignGuardian = onCosignGuardian,
+                    onReturnToIdle = onResetToIdle
+                )
+            }
+
+            CheckInState.REGISTER_TICKET -> {
+                RegisterTicketContent(
+                    uiState = uiState,
+                    onFormChange = onRegisterFormChange,
+                    onSubmit = onSubmitRegisterTicket,
+                    onCancel = onResetToIdle
+                )
+            }
+
+            CheckInState.PHOTO_REVIEW -> PortraitReview(uiState, onPhotoMatch, onResetToIdle)
+
+            CheckInState.BRACELET_WRITE -> {
+                NfcWriteBandContent(
+                    validateResult = uiState.validateResult,
+                    guardianOverride = uiState.guardianOverride,
+                    errorMessage = uiState.errorMessage,
+                    onCancel = onResetToIdle
+                )
+            }
+
+            CheckInState.BOUND_CONFIRMATION -> {
+                BoundConfirmationContent(
+                    bindResult = uiState.bindResult,
+                    onNextGuest = onResetToIdle
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun IdleContent(
+    onStartIdMrzScan: () -> Unit,
+    onStartManualLookup: () -> Unit,
+    onStartRegisterTicket: () -> Unit
+) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Text(
+            text = "Gate Check-In",
+            style = MaterialTheme.typography.titleMedium
+        )
+        Button(
+            onClick = onStartIdMrzScan,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(64.dp)
+        ) {
+            Icon(Icons.Default.Badge, contentDescription = null)
+            Spacer(modifier = Modifier.size(10.dp))
+            Text("Scan ID", style = MaterialTheme.typography.titleMedium)
+        }
+        OutlinedButton(
+            onClick = onStartManualLookup,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(54.dp)
+        ) {
+            Icon(Icons.Default.QrCodeScanner, contentDescription = null)
+            Spacer(modifier = Modifier.size(10.dp))
+            Text("Manual / Ticket Lookup")
+        }
+        OutlinedButton(
+            onClick = onStartRegisterTicket,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(54.dp)
+        ) {
+            Text("New attendee · Scan ticket QR")
+        }
+    }
+}
+
+@Composable
+private fun PrecheckedIdContent(
+    input: String,
+    tickets: List<TicketInfo>,
+    isLoadingTickets: Boolean,
+    errorMessage: String?,
+    onInputChange: (String) -> Unit,
+    onSelectTicket: (TicketInfo) -> Unit,
+    onSubmit: () -> Unit,
+    onCancel: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Text(
+            text = "Pre-Checked Guest Lookup",
+            style = MaterialTheme.typography.titleMedium
+        )
+        OutlinedTextField(
+            value = input,
+            onValueChange = onInputChange,
+            label = { Text("Ticket Code, Pass ID, or CEI Ref") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+        )
+        // Quick seeded chips from init_central_db.py
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            SuggestionChip(
+                onClick = { onInputChange("BP26-PRE-0001") },
+                label = { Text("BP26-PRE-0001") }
+            )
+            SuggestionChip(
+                onClick = { onInputChange("PASS-0003") },
+                label = { Text("PASS-0003 (Minor)") }
+            )
+        }
+        if (!errorMessage.isNullOrBlank()) {
+            Text(text = errorMessage, color = MaterialTheme.colorScheme.error)
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            OutlinedButton(onClick = onCancel, modifier = Modifier.weight(1f)) {
+                Text("Cancel")
+            }
+            Button(onClick = onSubmit, modifier = Modifier.weight(1f)) {
+                Text("Validate")
+            }
+        }
+
+        if (isLoadingTickets) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                CircularProgressIndicator(modifier = Modifier.size(18.dp))
+                Text("Loading pre-checked guests from /api/tickets...", style = MaterialTheme.typography.bodySmall)
+            }
+        } else if (tickets.isNotEmpty()) {
+            Text(
+                text = "Tap a guest to start MRZ scan:",
+                style = MaterialTheme.typography.labelMedium
+            )
+            LazyColumn(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(tickets, key = { it.passId }) { ticket ->
+                    Card(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onSelectTicket(ticket) }
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp)) {
+                            Text(
+                                text = "${ticket.fullName} (${ticket.tier})",
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = "${ticket.passId} • ${ticket.ticketCode} • ${ticket.ceiRef}",
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                            Text(
+                                text = "${ticket.ageBand} • ${ticket.status}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CeiNfcContent(
+    mrzData: MrzData?,
+    status: String,
+    onManualCheck: () -> Unit,
+    onCancel: () -> Unit
+) {
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.Nfc, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                Spacer(modifier = Modifier.size(8.dp))
+                Text(
+                    text = "Tap electronic ID or passport",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+            if (mrzData != null) {
+                Text(
+                    text = "MRZ: Doc ${mrzData.documentNumber} • DOB ${mrzData.birthDate} • Exp ${mrzData.expiryDate}",
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+            Text(
+                text = "Hold the guest's ID card against the NFC antenna to read identity details and the portrait.",
+                style = MaterialTheme.typography.bodyMedium
+            )
+            Text(status, style = MaterialTheme.typography.titleSmall)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(onClick = onCancel, modifier = Modifier.weight(1f)) {
+                    Text("Cancel")
+                }
+                Button(onClick = onManualCheck, modifier = Modifier.weight(1f)) {
+                    Text("Check manually")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ValidateContent(
+    isLoading: Boolean,
+    scannedQuery: String,
+    ceiReadResult: CeiReadResult?,
+    validateResult: ValidateResult?,
+    errorMessage: String?,
+    onRetry: () -> Unit,
+    onRegisterTicket: () -> Unit,
+    onCosignGuardian: () -> Unit,
+    onReturnToIdle: () -> Unit
+) {
+    if (isLoading) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            CircularProgressIndicator()
+            Text("Validating \"$scannedQuery\" via POST /api/validate...")
+        }
+        return
+    }
+
+    val ticket = validateResult?.ticket
+    val needsGuardian = validateResult?.needsGuardian == true
+
+    Card(
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.errorContainer
+        ),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = Icons.Default.Warning,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onErrorContainer
+                )
+                Spacer(modifier = Modifier.size(8.dp))
+                Text(
+                    text = if (needsGuardian) "GUARDIAN ACTION REQUIRED" else (ticket?.status ?: "BLOCKED"),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onErrorContainer
+                )
+            }
+            if (ticket != null) {
+                Text(
+                    text = "${ticket.fullName} • ${ticket.passId} (${ticket.tier}, ${ticket.ageBand})",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onErrorContainer
+                )
+            }
+            if (ceiReadResult != null) {
+                Text(
+                    text = "ID: ${ceiReadResult.summary}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onErrorContainer
+                )
+            }
+            Text(
+                text = validateResult?.reason ?: errorMessage ?: "Guest cannot enter.",
+                color = MaterialTheme.colorScheme.onErrorContainer
+            )
+            if (validateResult?.canRegister == true) {
+                Button(onClick = onRegisterTicket, modifier = Modifier.fillMaxWidth()) {
+                    Text("Scan ticket QR to add ID")
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(onClick = onReturnToIdle, modifier = Modifier.weight(1f)) {
+                    Text("Return to IDLE")
+                }
+                if (validateResult?.isHttpError == true) {
+                    Button(
+                        onClick = onRetry,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("Retry")
+                    }
+                }
+                if (needsGuardian) {
+                    Button(
+                        onClick = onCosignGuardian,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.primary
+                        ),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("Co-Sign Guardian")
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NfcWriteBandContent(
+    validateResult: ValidateResult?,
+    guardianOverride: Boolean,
+    errorMessage: String?,
+    onCancel: () -> Unit
+) {
+    val ticket = validateResult?.ticket
+    val passId = ticket?.passId ?: ""
+    val ageCode = ticket?.ageCode ?: "A"
+    val tier = ticket?.tier ?: "GA"
+
+    Card(
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.primaryContainer
+        ),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.Nfc, contentDescription = null)
+                Spacer(modifier = Modifier.size(8.dp))
+                Text(
+                    text = "Tap NTAG215 Wristband to Bind & Write",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+            if (ticket != null) {
+                Text("Guest: ${ticket.fullName} (${ticket.ageBand})")
+                Text("Pass ID: $passId • Age Code: $ageCode • Tier: $tier")
+                if (guardianOverride) {
+                    Text(
+                        text = "Guardian Co-Sign Override: ENABLED",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                Text(
+                    text = "NDEF Preview: $passId|$ageCode|$tier|<tag_uid>",
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+            if (!errorMessage.isNullOrBlank()) {
+                Text(
+                    text = errorMessage,
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+            OutlinedButton(onClick = onCancel, modifier = Modifier.fillMaxWidth()) {
+                Text("Cancel")
+            }
+        }
+    }
+}
+
+@Composable
+private fun BoundConfirmationContent(
+    bindResult: BindResult?,
+    onNextGuest: () -> Unit
+) {
+    Card(
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.secondaryContainer
+        ),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.CheckCircle, contentDescription = null)
+                Spacer(modifier = Modifier.size(8.dp))
+                Text(
+                    text = if (bindResult?.ok == true) "Wristband Bound & Written!" else "Bind Status",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+            if (bindResult != null) {
+                Text("Pass ID: ${bindResult.passId}")
+                Text("Tag UID: ${bindResult.wristbandUid}", fontWeight = FontWeight.SemiBold)
+                Text("NDEF Payload: ${bindResult.nfcPayload}", style = MaterialTheme.typography.bodySmall)
+                Text(bindResult.message, style = MaterialTheme.typography.bodyMedium)
+            }
+            Button(
+                onClick = onNextGuest,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("Next Attendee")
+            }
+        }
+    }
+}
+
+@Composable
+private fun RegisterTicketContent(
+    uiState: CheckInUiState,
+    onFormChange: (ceiRef: String, fullName: String, dob: String, tier: String, guardianVerified: Boolean) -> Unit,
+    onSubmit: () -> Unit,
+    onCancel: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Text(
+            text = "Link ticket to document",
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold
+        )
+        OutlinedTextField(
+            value = uiState.regCeiRef,
+            readOnly = uiState.documentCheck != null,
+            onValueChange = {
+                onFormChange(it, uiState.regFullName, uiState.regDob, uiState.regTier, uiState.regGuardianVerified)
+            },
+            label = { Text("Document number") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+        )
+        OutlinedTextField(
+            value = uiState.regFullName,
+            readOnly = uiState.documentCheck != null,
+            onValueChange = {
+                onFormChange(uiState.regCeiRef, it, uiState.regDob, uiState.regTier, uiState.regGuardianVerified)
+            },
+            label = { Text("Full Name") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+        )
+        OutlinedTextField(
+            value = uiState.regDob,
+            readOnly = uiState.documentCheck != null,
+            onValueChange = {
+                onFormChange(uiState.regCeiRef, uiState.regFullName, it, uiState.regTier, uiState.regGuardianVerified)
+            },
+            label = { Text("DOB (YYYY-MM-DD)") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+        )
+        Text("Scanned ticket: ${uiState.regTicketCode}")
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf("GA", "VIP", "BACKSTAGE").forEach { tierOption ->
+                SuggestionChip(
+                    onClick = {
+                        onFormChange(uiState.regCeiRef, uiState.regFullName, uiState.regDob, tierOption, uiState.regGuardianVerified)
+                    },
+                    label = { Text(if (uiState.regTier == tierOption) "✓ $tierOption" else tierOption) }
+                )
+            }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("Guardian Verified")
+            Switch(
+                checked = uiState.regGuardianVerified,
+                onCheckedChange = {
+                    onFormChange(uiState.regCeiRef, uiState.regFullName, uiState.regDob, uiState.regTier, it)
+                }
+            )
+        }
+        if (!uiState.errorMessage.isNullOrBlank()) {
+            Text(text = uiState.errorMessage, color = MaterialTheme.colorScheme.error)
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            OutlinedButton(onClick = onCancel, modifier = Modifier.weight(1f)) {
+                Text("Cancel")
+            }
+            Button(
+                onClick = onSubmit,
+                enabled = !uiState.isLoading,
+                modifier = Modifier.weight(1f)
+            ) {
+                Text(if (uiState.isLoading) "Registering..." else "Register & Bind")
+            }
+        }
+    }
+}
+
+@Composable
+private fun CameraPermissionRequiredCard(
+    onRequestPermission: () -> Unit,
+    onCancel: () -> Unit
+) {
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text(
+                text = "Camera Permission Required",
+                style = MaterialTheme.typography.titleMedium
+            )
+            Text("Grant camera access to scan ticket QR codes and ID MRZ lines.")
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = onCancel, modifier = Modifier.weight(1f)) {
+                    Text("Cancel")
+                }
+                Button(onClick = onRequestPermission, modifier = Modifier.weight(1f)) {
+                    Text("Grant Camera")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DocumentCheckContent(
+    check: DocumentCheck,
+    onChange: (DocumentCheck) -> Unit,
+    onConfirm: () -> Unit,
+    onCancel: () -> Unit
+) {
+    Column(
+        modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Text("Visual document check", style = MaterialTheme.typography.titleMedium)
+        Text("Compare the original document with the attendee. NFC verification is unavailable in this mode.")
+        DocumentKind.values().toList().chunked(2).forEach { kinds ->
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                kinds.forEach { kind ->
+                    androidx.compose.material3.FilterChip(
+                        selected = kind == check.kind,
+                        onClick = { onChange(check.copy(kind = kind)) },
+                        label = { Text(kind.label) }
+                    )
+                }
+            }
+        }
+        OutlinedTextField(
+            value = check.number,
+            onValueChange = { onChange(check.copy(number = it)) },
+            label = { Text("Document number (include series)") },
+            singleLine = true, modifier = Modifier.fillMaxWidth()
+        )
+        OutlinedTextField(
+            value = check.name,
+            onValueChange = { onChange(check.copy(name = it)) },
+            label = { Text("Full name") },
+            singleLine = true, modifier = Modifier.fillMaxWidth()
+        )
+        OutlinedTextField(
+            value = check.dob,
+            onValueChange = { onChange(check.copy(dob = it)) },
+            label = { Text("Date of birth (YYYY-MM-DD)") },
+            isError = check.dob.length >= 10 &&
+                !check.hasValidDob(),
+            singleLine = true, modifier = Modifier.fillMaxWidth()
+        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            androidx.compose.material3.Checkbox(
+                checked = check.confirmed,
+                onCheckedChange = { onChange(check.copy(confirmed = it)) }
+            )
+            Text("I checked the photo, details and expiry date.")
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = onCancel) { Text("Cancel") }
+            Button(onClick = onConfirm, enabled = check.isValid()) { Text("Continue") }
+        }
+    }
+}

@@ -1,0 +1,224 @@
+package com.example.memelcscanare
+
+import android.Manifest
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.delay
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.repeatOnLifecycle
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Scaffold
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.core.content.ContextCompat
+import com.example.memelcscanare.ui.theme.MemelcScanareTheme
+
+class MainActivity : ComponentActivity() {
+
+    private val settings by lazy { getSharedPreferences("scanner", MODE_PRIVATE) }
+
+    override fun onResume() {
+        super.onResume()
+        val server = settings.getString("server", null) ?: com.example.scannermemelc.DEFAULT_SERVER
+        if (viewModel.uiState.value.apiBaseUrl != server) viewModel.updateApiBaseUrl(server)
+    }
+
+    private val viewModel: CheckInViewModel by viewModels()
+    private lateinit var nfcController: FestivalNfcController
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        nfcController = FestivalNfcController(this)
+        enableEdgeToEdge()
+
+        setContent {
+            MemelcScanareTheme {
+                val uiState by viewModel.uiState.collectAsState()
+                var hasCameraPermission by remember {
+                    mutableStateOf(
+                        ContextCompat.checkSelfPermission(
+                            this,
+                            Manifest.permission.CAMERA
+                        ) == PackageManager.PERMISSION_GRANTED
+                    )
+                }
+
+                var hasLocalNetworkPermission by remember {
+                    mutableStateOf(
+                        if (Build.VERSION.SDK_INT >= 37) {
+                            ContextCompat.checkSelfPermission(
+                                this,
+                                Manifest.permission.ACCESS_LOCAL_NETWORK
+                            ) == PackageManager.PERMISSION_GRANTED
+                        } else {
+                            true
+                        }
+                    )
+                }
+
+                val permissionLauncher = rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.RequestPermission()
+                ) { granted ->
+                    hasCameraPermission = granted
+                }
+
+                val localNetworkPermissionLauncher = rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.RequestPermission()
+                ) { granted ->
+                    hasLocalNetworkPermission = granted
+                    if (granted) {
+                        viewModel.checkApiHealth()
+                    }
+                }
+
+                LaunchedEffect(Unit) {
+                    if (Build.VERSION.SDK_INT >= 37 && !hasLocalNetworkPermission) {
+                        localNetworkPermissionLauncher.launch(Manifest.permission.ACCESS_LOCAL_NETWORK)
+                    }
+                }
+
+                var ceiStatus by remember(uiState.state, uiState.mrzData) {
+                    mutableStateOf("Starting NFC reader…")
+                }
+                val focused = androidx.compose.ui.platform.LocalWindowInfo.current.isWindowFocused
+                LaunchedEffect(
+                    focused,
+                    uiState.state, uiState.mrzData, uiState.validateResult,
+                    uiState.guardianOverride, uiState.apiBaseUrl, uiState.scannedQuery
+                ) {
+                    fun startReader() {
+                        when (uiState.state) {
+                            CheckInState.ID_CHIP_READ -> {
+                                val mrz = uiState.mrzData
+                                if (mrz != null) {
+                                    nfcController.enableCeiReaderMode(
+                                        mrzData = mrz,
+                                        onStatus = { status -> ceiStatus = status },
+                                        onSuccess = { ceiResult -> viewModel.onCeiNfcSuccess(ceiResult) },
+                                        onError = { err ->
+                                            ceiStatus = err
+                                        }
+                                    )
+                                } else {
+                                    nfcController.disableReaderMode()
+                                }
+                            }
+
+                            CheckInState.BRACELET_WRITE -> {
+                                val ticket = uiState.validateResult?.ticket
+                                val passId = ticket?.passId?.ifBlank { uiState.scannedQuery }
+                                    ?: uiState.scannedQuery
+                                val ageCode = ticket?.ageCode ?: "A"
+                                val tier = ticket?.tier ?: "GA"
+                                nfcController.enableWristbandWriterMode(
+                                    baseUrl = uiState.apiBaseUrl,
+                                    passId = passId,
+                                    ageCode = ageCode,
+                                    tier = tier,
+                                    guardianOverride = uiState.guardianOverride,
+                                    onBoundAndWritten = { bindResult ->
+                                        viewModel.onWristbandBoundAndWritten(bindResult)
+                                    },
+                                    onError = { err ->
+                                        viewModel.onNfcWriteError(err)
+                                    }
+                                )
+                            }
+
+                            else -> {
+                                nfcController.disableReaderMode()
+                            }
+                        }
+                    }
+
+                    if (!focused || (uiState.state != CheckInState.ID_CHIP_READ &&
+                            uiState.state != CheckInState.BRACELET_WRITE)
+                    ) return@LaunchedEffect
+
+                    lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                        if (uiState.state == CheckInState.ID_CHIP_READ) {
+                            // Samsung rejects reader requests while the camera closes asynchronously.
+                            ceiStatus = "Starting NFC reader… Keep the card away for a moment."
+                            delay(1200L)
+                        }
+                        try {
+                            startReader()
+                            awaitCancellation()
+                        } finally {
+                            nfcController.disableReaderMode()
+                        }
+                    }
+                }
+
+                Scaffold(modifier = Modifier.fillMaxSize()) { innerPadding ->
+                    CheckInScreen(
+                        ceiStatus = ceiStatus,
+                        uiState = uiState,
+                        hasCameraPermission = hasCameraPermission,
+                        hasLocalNetworkPermission = hasLocalNetworkPermission,
+                        onRequestCameraPermission = {
+                            permissionLauncher.launch(Manifest.permission.CAMERA)
+                        },
+                        onRequestLocalNetworkPermission = {
+                            if (Build.VERSION.SDK_INT >= 37) {
+                                localNetworkPermissionLauncher.launch(Manifest.permission.ACCESS_LOCAL_NETWORK)
+                            }
+                        },
+                        onApiBaseUrlChange = { value ->
+                            viewModel.updateApiBaseUrl(value)
+                            val server = value.trim().trimEnd('/')
+                            if (com.example.scannermemelc.validServer(server)) {
+                                settings.edit().putString("server", server).apply()
+                            }
+                        },
+                        onOpenScanner = {
+                            startActivity(android.content.Intent(this, com.example.scannermemelc.MainActivity::class.java))
+                        },
+                        onCheckHealth = {
+                            if (Build.VERSION.SDK_INT >= 37 && !hasLocalNetworkPermission) {
+                                localNetworkPermissionLauncher.launch(Manifest.permission.ACCESS_LOCAL_NETWORK)
+                            } else {
+                                viewModel.checkApiHealth()
+                            }
+                        },
+                        onResetToIdle = viewModel::resetToIdle,
+                        onStartIdMrzScan = viewModel::startIdMrzScan,
+                        onStartManualLookup = viewModel::startManualLookup,
+                        onStartRegisterTicket = viewModel::startRegisterTicket,
+                        onTicketQrScanned = viewModel::onTicketQrScanned,
+                        onPhotoMatch = viewModel::confirmPhotoMatch,
+                        onRegisterFormChange = viewModel::updateRegisterForm,
+                        onSubmitRegisterTicket = viewModel::submitRegisterTicket,
+                        onManualInputChange = viewModel::updateManualInput,
+                        onSelectManualTicket = { ticket ->
+                            viewModel.submitManualQuery(ticket.passId)
+                        },
+                        onSubmitManualQuery = { viewModel.submitManualQuery() },
+                        onMrzCaptured = viewModel::onMrzCaptured,
+                        onFillTestMrz = viewModel::fillTestMrzAndProceed,
+                        onStartDocumentCheck = viewModel::startDocumentCheck,
+                        onDocumentChange = viewModel::updateDocumentCheck,
+                        onConfirmDocument = viewModel::confirmDocument,
+                        onRetryDbCheck = viewModel::retryDbCheck,
+                        onCosignGuardian = viewModel::cosignGuardian,
+                        modifier = Modifier.padding(innerPadding)
+                    )
+                }
+            }
+        }
+    }
+}

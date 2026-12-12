@@ -1,5 +1,5 @@
 ﻿<resources>
-    <string name="app_name">ScannerMemelc</string>
+    <string name="app_name">Hackstage Gate</string>
     <string name="scan_ticket">Scanare bilet</string>
     <string name="holder_name">Nume</string>
     <string name="pass_id">ID</string>

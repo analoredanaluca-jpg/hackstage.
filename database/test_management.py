@@ -38,6 +38,39 @@ class ManagementTest(unittest.TestCase):
     def ticket(self, key="PASS-0001"):
         return next(t for t in self.client.get("/api/tickets").json() if t["pass_id"] == key)
 
+    def test_checkin_to_scanner(self):
+        c = self.client
+        form = dict(cei_ref="DEMO-ID", ticket_code="DEMO-QR", full_name="Demo Guest", dob="2000-01-02")
+        ticket = c.post("/api/tickets/register", json=form).json()["ticket"]
+        for query in ("DEMO-ID", "DEMO-QR", ticket["pass_id"]):
+            self.assertTrue(c.post("/api/validate", json={"query": query}).json()["allowed"])
+        form["ticket_code"] = ticket["pass_id"]
+        self.assertFalse(c.post("/api/tickets/register", json=form).json()["created"])
+        form["cei_ref"] = "OTHER"
+        self.assertEqual(c.post("/api/tickets/register", json=form).status_code, 409)
+        bind = dict(pass_id=ticket["pass_id"], wristband_uid="04AB1234")
+        result = c.post("/api/bind", json=bind)
+        self.assertEqual(result.status_code, 200, result.text)
+        self.assertIn("|04AB1234|", result.json()["nfc_payload"])
+        self.assertEqual(c.post("/api/bind", json=bind).status_code, 409)
+        band = c.get("/api/band/04AB1234").json()
+        self.assertEqual((band["state"], band["status"]), ("ACTIVE", "CHECKED_IN"))
+        self.assertEqual(band["pass_id"], ticket["pass_id"])
+        self.assertFalse(c.post("/api/validate", json={"query":"DEMO-ID"}).json()["allowed"])
+
+    def test_gate_portrait(self):
+        path = "/api/tickets/PASS-0001/photo"
+        buf = BytesIO()
+        Image.new("RGB", (20, 20), "blue").save(buf, "JPEG")
+        with patch.dict(os.environ, FESTIVAL_PHOTO_KEY="test-only"):
+            with TestClient(self.api.app, base_url="https://testserver") as gate:
+                self.assertEqual(gate.get(path).status_code, 403)
+                gate.headers["X-Gate-Photo-Key"] = "test-only"
+                self.assertEqual(gate.put(path, content=buf.getvalue()).status_code, 200)
+                self.assertEqual(gate.get(path).headers["content-type"], "image/png")
+                self.assertEqual(self.client.get("/admin/tickets/PASS-0001/thumbnail?preview=true").content,
+                                 gate.get(path).content)
+
     def test_existing_database_migration(self):
         with closing(sqlite3.connect(self.path)) as conn:
             conn.execute("ALTER TABLE tickets DROP COLUMN sponsor_bitmap")

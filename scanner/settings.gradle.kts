@@ -22,5 +22,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "ScannerMemelc"
+rootProject.name = "HackstageGate"
 include(":app")

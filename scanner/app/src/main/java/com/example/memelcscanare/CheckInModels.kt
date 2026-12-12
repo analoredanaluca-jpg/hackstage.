@@ -1,0 +1,131 @@
+package com.example.memelcscanare
+
+enum class CheckInState {
+    IDLE,
+    ID_MRZ_SCAN,
+    ID_CHIP_READ,
+    DOCUMENT_CHECK,
+    MANUAL_LOOKUP,
+    DB_CHECK,
+    TICKET_QR_SCAN,
+    REGISTER_TICKET,
+    PHOTO_REVIEW,
+    BRACELET_WRITE,
+    BOUND_CONFIRMATION
+}
+
+enum class DocumentKind(val label: String) {
+    ID("ID card"), PASSPORT("Passport"), PERMIT("Residence permit"), OTHER("Other ID")
+}
+
+data class DocumentCheck(
+    val kind: DocumentKind = DocumentKind.ID,
+    val number: String = "",
+    val name: String = "",
+    val dob: String = "",
+    val confirmed: Boolean = false
+) {
+    fun isValid() = confirmed && number.isNotBlank() && name.isNotBlank() && hasValidDob()
+
+    fun hasValidDob(): Boolean {
+        if (!dob.matches(Regex("[0-9]{4}-[0-9]{2}-[0-9]{2}"))) return false
+        val parser = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US)
+        parser.isLenient = false
+        val date = parser.parse(dob, java.text.ParsePosition(0)) ?: return false
+        return !date.after(java.util.Date())
+    }
+}
+
+data class MrzData(
+    val documentNumber: String,
+    val birthDate: String, // YYMMDD
+    val expiryDate: String // YYMMDD
+)
+
+data class CeiReadResult(
+    val summary: String,
+    val documentNumber: String,
+    val fullName: String,
+    val dateOfBirth: String,
+    val nationality: String,
+    val portrait: ByteArray? = null
+)
+
+data class TicketInfo(
+    val passId: String,
+    val ticketCode: String,
+    val ceiRef: String,
+    val fullName: String,
+    val dob: String,
+    val ageBand: String,
+    val tier: String,
+    val status: String,
+    val guardianVerified: Int,
+    val wristbandUid: String? = null,
+    val photoUrl: String? = null
+) {
+    val ageCode: String
+        get() = if (ageBand == "ADULT_18_PLUS") "A" else "M"
+}
+
+data class ValidateResult(
+    val allowed: Boolean,
+    val needsGuardian: Boolean,
+    val reason: String,
+    val ticket: TicketInfo? = null,
+    val isHttpError: Boolean = false,
+    val httpStatus: Int? = null
+) {
+    val canRegister: Boolean
+        get() = !allowed && !needsGuardian && ticket == null &&
+            (httpStatus == 404 || (!isHttpError && listOf("not found", "no match", "not prechecked", "unknown ticket")
+                .any { reason.contains(it, ignoreCase = true) }))
+}
+
+data class BindResult(
+    val ok: Boolean,
+    val passId: String,
+    val wristbandUid: String,
+    val nfcPayload: String,
+    val message: String
+)
+
+data class RegisterTicketResult(
+    val ok: Boolean,
+    val message: String,
+    val ticket: TicketInfo? = null
+)
+
+data class CheckInUiState(
+    val state: CheckInState = CheckInState.IDLE,
+    val apiBaseUrl: String = "http://10.59.92.224:8000",
+    val apiHealthy: Boolean? = null,
+    val apiHealthDetail: String? = null,
+    val precheckedIdInput: String = "",
+    val precheckedTickets: List<TicketInfo> = emptyList(),
+    val cachedTickets: List<TicketInfo> = emptyList(),
+    val isLoadingTickets: Boolean = false,
+    val scannedQuery: String = "",
+    val documentCheck: DocumentCheck? = null,
+    val mrzData: MrzData? = null,
+    val ceiReadResult: CeiReadResult? = null,
+    val validateResult: ValidateResult? = null,
+    val guardianOverride: Boolean = false,
+    val bindResult: BindResult? = null,
+    val isLoading: Boolean = false,
+    val errorMessage: String? = null,
+    val regCeiRef: String = "",
+    val regFullName: String = "",
+    val regDob: String = "",
+    val regTier: String = "GA",
+    val regGuardianVerified: Boolean = true,
+    val regTicketCode: String = ""
+)
+
+internal fun CheckInUiState.afterPhotoMatch(): CheckInUiState {
+    if (state != CheckInState.PHOTO_REVIEW) return this
+    return copy(
+        state = CheckInState.BRACELET_WRITE,
+        ceiReadResult = ceiReadResult?.copy(portrait = null)
+    )
+}

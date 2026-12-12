@@ -138,48 +138,50 @@ def validate_ticket(req: ValidateRequest):
 @app.post("/api/bind")
 def bind_wristband(req: BindRequest):
     now = int(time.time())
-    conn = get_connection()
-    row = conn.execute("SELECT * FROM tickets WHERE pass_id = ?", (req.pass_id,)).fetchone()
-    if not row:
-        conn.close()
-        raise HTTPException(status_code=404, detail="Pass not found")
+    with transaction() as conn:
+        row = conn.execute("SELECT * FROM tickets WHERE pass_id = ?", (req.pass_id,)).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Pass not found")
 
-    t = dict(row)
-    if t["age_band"] == "MINOR_15_17" and not (t["guardian_verified"] or req.guardian_override):
-        conn.close()
-        raise HTTPException(status_code=400, detail="Guardian verification required for minor")
+        t = dict(row)
+        if t["status"] != "PRECHECKED" or t["age_band"] == "UNDER_15":
+            raise HTTPException(409, "Ticket is not eligible for binding")
+        if conn.execute("SELECT 1 FROM wristbands WHERE pass_id=? OR UPPER(wristband_uid)=UPPER(?)",
+                        (req.pass_id, req.wristband_uid)).fetchone():
+            raise HTTPException(409, "Ticket or wristband already bound")
+        if t["age_band"] == "MINOR_15_17" and not (t["guardian_verified"] or req.guardian_override):
+            raise HTTPException(status_code=400, detail="Guardian verification required for minor")
 
-    if req.guardian_override:
-        conn.execute("UPDATE tickets SET guardian_verified = 1 WHERE pass_id = ?", (req.pass_id,))
+        if req.guardian_override:
+            conn.execute("UPDATE tickets SET guardian_verified = 1 WHERE pass_id = ?", (req.pass_id,))
 
-    conn.execute(
-        """
-        INSERT INTO wristbands (wristband_uid, pass_id, state, payload_version, bound_at, updated_at)
-        VALUES (?, ?, 'ACTIVE', 1, ?, ?)
-        """,
-        (req.wristband_uid, req.pass_id, now, now),
-    )
-    conn.execute(
-        """
-        UPDATE tickets
-        SET status = 'CHECKED_IN', checked_in_at = COALESCE(checked_in_at, ?)
-        WHERE pass_id = ?
-        """,
-        (now, req.pass_id),
-    )
+        conn.execute(
+            """
+            INSERT INTO wristbands (wristband_uid, pass_id, state, payload_version, bound_at, updated_at)
+            VALUES (?, ?, 'ACTIVE', 1, ?, ?)
+            """,
+            (req.wristband_uid, req.pass_id, now, now),
+        )
+        conn.execute(
+            """
+            UPDATE tickets
+            SET status = 'CHECKED_IN', checked_in_at = COALESCE(checked_in_at, ?)
+            WHERE pass_id = ?
+            """,
+            (now, req.pass_id),
+        )
 
-    next_seq = conn.execute("SELECT COALESCE(MAX(seq), 0) + 1 AS s FROM events_log").fetchone()["s"]
-    event_id = f"evt-{uuid.uuid4()}"
-    payload = {"pass_id": req.pass_id, "wristband_uid": req.wristband_uid, "tier": t["tier"], "age_band": t["age_band"]}
-    conn.execute(
-        """
-        INSERT INTO events_log (event_id, seq, event_type, pass_id, wristband_uid, device_id, payload_json, created_at)
-        VALUES (?, ?, 'CHECKIN_BIND', ?, ?, ?, ?, ?)
-        """,
-        (event_id, next_seq, req.pass_id, req.wristband_uid, req.device_id, json.dumps(payload), now),
-    )
-    conn.commit()
-    conn.close()
+        next_seq = conn.execute("SELECT COALESCE(MAX(seq), 0) + 1 AS s FROM events_log").fetchone()["s"]
+        event_id = f"evt-{uuid.uuid4()}"
+        payload = {"pass_id": req.pass_id, "wristband_uid": req.wristband_uid, "tier": t["tier"], "age_band": t["age_band"]}
+        conn.execute(
+            """
+            INSERT INTO events_log (event_id, seq, event_type, pass_id, wristband_uid, device_id, payload_json, created_at)
+            VALUES (?, ?, 'CHECKIN_BIND', ?, ?, ?, ?, ?)
+            """,
+            (event_id, next_seq, req.pass_id, req.wristband_uid, req.device_id, json.dumps(payload), now),
+        )
+
 
     age_code = age_code_for_band(t["age_band"])
     core = f"{req.pass_id}|{age_code}|{t['tier']}|{req.wristband_uid}"
@@ -330,6 +332,16 @@ def register_mock_ticket(req: RegisterMockTicketRequest):
     conn = get_connection()
     try:
         conn.execute("BEGIN IMMEDIATE")
+        code = (req.ticket_code or "").strip().upper()
+        if code:
+            matched = conn.execute(
+                "SELECT * FROM tickets WHERE UPPER(pass_id)=? OR UPPER(ticket_code)=?",
+                (code, code),
+            ).fetchone()
+            if matched:
+                if (matched["cei_ref"] or "").upper() != cei_clean:
+                    raise HTTPException(409, "This ticket belongs to a different document")
+                return {"ok": True, "created": False, "ticket": dict(matched)}
         # Return existing ticket if this CEI is already registered
         existing = conn.execute(
             """
@@ -341,6 +353,8 @@ def register_mock_ticket(req: RegisterMockTicketRequest):
             (cei_clean,),
         ).fetchone()
         if existing:
+            if code:
+                raise HTTPException(409, "This document already has another ticket")
             return {
                 "ok": True,
                 "created": False,
@@ -353,6 +367,12 @@ def register_mock_ticket(req: RegisterMockTicketRequest):
             UPDATE pass_sequence SET last_number = last_number + 1 RETURNING last_number
         """).fetchone()[0]
         pass_id = f"PASS-{next_num:04d}"
+        # Never allocate a pass ID already used as a scanned ticket code.
+        while conn.execute("SELECT 1 FROM tickets WHERE UPPER(ticket_code)=?", (pass_id,)).fetchone():
+            next_num = conn.execute("""
+                UPDATE pass_sequence SET last_number = last_number + 1 RETURNING last_number
+            """).fetchone()[0]
+            pass_id = f"PASS-{next_num:04d}"
         ticket_code = req.ticket_code.strip().upper() if req.ticket_code else f"BP26-PRE-{next_num:04d}"
         guardian_flag = 1 if req.guardian_verified else 0
 
@@ -393,3 +413,26 @@ def register_mock_ticket(req: RegisterMockTicketRequest):
         raise HTTPException(status_code=409, detail=f"Duplicate ticket_code or cei_ref: {e}")
     finally:
         conn.close()
+
+
+# Gate devices only need thumbnails. Keep dashboard operations local.
+from fastapi import Depends, Request
+from admin import upload_thumbnail, read_artifact
+
+
+def require_photo_access(request: Request):
+    key = os.environ.get("FESTIVAL_PHOTO_KEY", "")
+    if request.url.scheme != "https" or not key or not hmac.compare_digest(
+        request.headers.get("X-Gate-Photo-Key", "").encode(), key.encode()
+    ):
+        raise HTTPException(403, "Use HTTPS and a configured photo key")
+
+
+@app.get("/api/tickets/{pass_id}/photo", dependencies=[Depends(require_photo_access)])
+def gate_photo(pass_id: str):
+    return read_artifact(pass_id, "thumbnail", preview=True)
+
+
+@app.put("/api/tickets/{pass_id}/photo", dependencies=[Depends(require_photo_access)])
+async def store_gate_photo(pass_id: str, request: Request):
+    return await upload_thumbnail(pass_id, request)

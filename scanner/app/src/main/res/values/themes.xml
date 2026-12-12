@@ -3,4 +3,5 @@
     <style name="Theme.ScannerMemelc" parent="android:Theme.Material.NoActionBar">
         <item name="android:windowBackground">#131820</item>
     </style>
+    <style name="Theme.MemelcScanare" parent="android:Theme.Material.Light.NoActionBar" />
 </resources>

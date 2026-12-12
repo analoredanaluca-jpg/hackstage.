@@ -1,0 +1,6 @@
+database/*.db*
+database/.proxy/
+database/.venv/
+**/.env
+__pycache__/
+*.pyc
