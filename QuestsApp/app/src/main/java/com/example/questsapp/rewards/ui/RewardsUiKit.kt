@@ -49,13 +49,13 @@ import java.util.Locale
 val GOLD = Color(0xFFFFC43D)
 val AMBER_SOFT = Color(0x1AFFC43D)
 
-/** 2500 -> "2.500" */
-fun Int.fmt(): String = "%,d".format(Locale.US, this).replace(',', '.')
+/** 2500 -> "2,500" */
+fun Int.fmt(): String = "%,d".format(Locale.US, this)
 
-/** 2500 -> "2.500 puncte" */
-fun Int.pts(): String = fmt() + " puncte"
+/** 2500 -> "2,500 points" */
+fun Int.pts(): String = fmt() + " points"
 
-private val dateFmt = DateTimeFormatter.ofPattern("d MMM yyyy, HH:mm", Locale.forLanguageTag("ro"))
+private val dateFmt = DateTimeFormatter.ofPattern("d MMM yyyy, HH:mm", Locale.ENGLISH)
 private val timeFmt = DateTimeFormatter.ofPattern("HH:mm:ss")
 
 fun formatDateTime(epochMillis: Long): String =
@@ -71,9 +71,9 @@ fun RewardCategory.accent(): Color = when (this) {
 }
 
 fun ClaimStatus.label(): String = when (this) {
-    ClaimStatus.CLAIMED_LOCAL -> "SALVAT LOCAL"
-    ClaimStatus.SYNCED -> "SINCRONIZAT"
-    ClaimStatus.REDEEMED -> "FOLOSIT"
+    ClaimStatus.CLAIMED_LOCAL -> "SAVED LOCALLY"
+    ClaimStatus.SYNCED -> "SYNCED"
+    ClaimStatus.REDEEMED -> "USED"
 }
 
 @Composable

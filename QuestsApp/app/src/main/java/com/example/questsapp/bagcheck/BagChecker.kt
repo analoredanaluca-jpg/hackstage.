@@ -42,7 +42,7 @@ object BagChecker {
 
     suspend fun check(imageBytes: ByteArray, mimeType: String, apiKey: String): BagResult =
         withContext(Dispatchers.IO) {
-            require(apiKey.isNotBlank()) { "Lipsește GEMINI_API_KEY din local.properties" }
+            require(apiKey.isNotBlank()) { "GEMINI_API_KEY is missing from local.properties" }
 
             val body = JSONObject().apply {
                 put("system_instruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", SYSTEM_PROMPT))))
@@ -66,7 +66,7 @@ object BagChecker {
 
             client.newCall(request).execute().use { resp ->
                 val raw = resp.body?.string().orEmpty()
-                if (!resp.isSuccessful) error("Eroare API (${resp.code}): $raw")
+                if (!resp.isSuccessful) error("API error (${resp.code}): $raw")
 
                 val text = JSONObject(raw)
                     .getJSONArray("candidates").getJSONObject(0)

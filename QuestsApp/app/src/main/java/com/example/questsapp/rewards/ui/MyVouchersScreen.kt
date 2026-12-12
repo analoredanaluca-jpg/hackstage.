@@ -72,6 +72,8 @@ import com.example.questsapp.ui.CARD_ELEVATED
 import com.example.questsapp.ui.DARK_ON_GREEN
 import com.example.questsapp.ui.GREEN
 import com.example.questsapp.ui.GREEN_SOFT
+import com.example.questsapp.ui.LineIcon
+import com.example.questsapp.ui.LineIcons
 import com.example.questsapp.ui.MUTED
 import com.example.questsapp.ui.PINK
 import com.example.questsapp.ui.Pill
@@ -95,23 +97,26 @@ fun MyVouchersScreen(
         item {
             BrandHeader()
             Text(
-                "← ÎNAPOI", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold,
+                "← BACK", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold,
                 modifier = Modifier.clickable(onClick = onBack).padding(vertical = 4.dp),
             )
             Spacer(Modifier.height(16.dp))
             Text("MY VOUCHERS\n& CLAIMS", color = Color.White, fontFamily = Anton, fontSize = 40.sp, lineHeight = 48.sp)
             Spacer(Modifier.height(8.dp))
             Text(
-                "Codurile sunt salvate pe telefon și merg fără internet. Le arăți la fața locului, iar staff-ul le confirmă.",
+                "Your codes are saved on your phone and work without internet. Show them on site and staff will confirm them.",
                 color = MUTED, fontSize = 13.sp, lineHeight = 19.sp,
             )
             if (state.pendingSync > 0) {
                 Spacer(Modifier.height(10.dp))
-                Text(
-                    "⏳ ${state.pendingSync} de sincronizat · ÎNCEARCĂ ACUM",
-                    color = GREEN, fontSize = 12.sp, fontWeight = FontWeight.Bold,
-                    modifier = Modifier.clickable(onClick = vm::syncNow).padding(vertical = 4.dp),
-                )
+                Row(
+                    Modifier.clickable(onClick = vm::syncNow).padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    LineIcon(LineIcons.Sync, GREEN, size = 14.dp)
+                    Spacer(Modifier.width(6.dp))
+                    Text("${state.pendingSync} to sync · TRY NOW", color = GREEN, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
             }
             Spacer(Modifier.height(18.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -126,8 +131,8 @@ fun MyVouchersScreen(
             item {
                 AppCard {
                     Text(
-                        if (state.tab == VoucherTab.ACTIVE) "Niciun voucher activ. Fă quest-uri, strânge puncte și revendică o recompensă!"
-                        else "Nimic folosit sau expirat încă.",
+                        if (state.tab == VoucherTab.ACTIVE) "No active vouchers. Do quests, earn points and claim a reward!"
+                        else "Nothing used or expired yet.",
                         color = MUTED, fontSize = 13.sp, lineHeight = 19.sp, textAlign = TextAlign.Center,
                         modifier = Modifier.fillMaxWidth(),
                     )
@@ -139,7 +144,7 @@ fun MyVouchersScreen(
         }
 
         if (state.tab == VoucherTab.ACTIVE && state.raffleEntries.isNotEmpty()) {
-            item { SectionTitle("BILETE LA TOMBOLĂ", Modifier.padding(top = 12.dp)) }
+            item { SectionTitle("RAFFLE TICKETS", Modifier.padding(top = 12.dp)) }
             items(state.raffleEntries, key = { it.id }) { RaffleCard(it) }
         }
     }
@@ -176,14 +181,13 @@ private fun VoucherCard(c: ClaimedRewardEntity, now: Long, onUse: () -> Unit) {
     val accent = c.category.accent()
 
     AppCard(modifier = Modifier.alpha(if (active) 1f else 0.6f), borderColor = if (active) accent.copy(alpha = 0.45f) else BORDER) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(c.emoji, fontSize = 26.sp)
+        Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Column(Modifier.weight(1f)) {
-                Text(c.rewardTitle, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold, lineHeight = 21.sp)
-                Text(c.category.label, color = accent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                Text(c.rewardTitle.uppercase(), color = Color.White, fontFamily = Anton, fontSize = 21.sp, lineHeight = 26.sp)
+                Text(c.category.label, color = accent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
             }
             when {
-                expired -> Pill("EXPIRAT", CARD_ELEVATED, MUTED, bordered = true)
+                expired -> Pill("EXPIRED", CARD_ELEVATED, MUTED, bordered = true)
                 c.status == ClaimStatus.REDEEMED -> Pill(c.status.label(), CARD_ELEVATED, MUTED, bordered = true)
                 c.status == ClaimStatus.SYNCED -> Pill(c.status.label(), GREEN_SOFT, GREEN)
                 else -> Pill(c.status.label(), Color(0x1AFFC43D), GOLD)
@@ -201,17 +205,17 @@ private fun VoucherCard(c: ClaimedRewardEntity, now: Long, onUse: () -> Unit) {
             Text(c.voucherCode, color = Color.White, fontFamily = FontFamily.Monospace, fontSize = 20.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
         }
         Spacer(Modifier.height(12.dp))
-        InfoLine("Mod de folosire", c.redeemMethod.label)
+        InfoLine("How to use", c.redeemMethod.label)
         when {
-            c.redeemedAt != null -> InfoLine("Folosit la", formatDateTime(c.redeemedAt))
-            c.expiresAt != null -> InfoLine(if (expired) "A expirat la" else "Expiră la", formatDateTime(c.expiresAt))
+            c.redeemedAt != null -> InfoLine("Used on", formatDateTime(c.redeemedAt))
+            c.expiresAt != null -> InfoLine(if (expired) "Expired on" else "Expires on", formatDateTime(c.expiresAt))
         }
-        InfoLine("Revendicat la", formatDateTime(c.claimedAt))
+        InfoLine("Claimed on", formatDateTime(c.claimedAt))
         Spacer(Modifier.height(8.dp))
         Text(c.usageInstructions, color = MUTED, fontSize = 12.sp, lineHeight = 17.sp)
         if (active) {
             Spacer(Modifier.height(14.dp))
-            ActionButton("FOLOSEȘTE ACUM →", enabled = true, color = accent, onClick = onUse)
+            ActionButton("USE NOW →", enabled = true, color = accent, onClick = onUse)
         }
     }
 }
@@ -227,17 +231,16 @@ private fun InfoLine(label: String, value: String) {
 @Composable
 private fun RaffleCard(e: RaffleEntryEntity) {
     AppCard(borderColor = GOLD.copy(alpha = 0.35f)) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(e.emoji, fontSize = 26.sp)
+        Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Column(Modifier.weight(1f)) {
-                Text(e.rewardTitle, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold, lineHeight = 20.sp)
-                Text("${e.tickets} ${if (e.tickets == 1) "bilet" else "bilete"} · ${e.costXp.pts()}", color = MUTED, fontSize = 12.sp)
+                Text(e.rewardTitle.uppercase(), color = Color.White, fontFamily = Anton, fontSize = 19.sp, lineHeight = 24.sp)
+                Text("${e.tickets} ${if (e.tickets == 1) "ticket" else "tickets"} · ${e.costXp.pts()}", color = MUTED, fontSize = 12.sp)
             }
-            if (e.synced) Pill("SINCRONIZAT", GREEN_SOFT, GREEN) else Pill("SALVAT LOCAL", Color(0x1AFFC43D), GOLD)
+            if (e.synced) Pill("SYNCED", GREEN_SOFT, GREEN) else Pill("SAVED LOCALLY", Color(0x1AFFC43D), GOLD)
         }
         Spacer(Modifier.height(10.dp))
-        InfoLine("Cod intrare", e.entryCode)
-        InfoLine("Înscris la", formatDateTime(e.enteredAt))
+        InfoLine("Entry code", e.entryCode)
+        InfoLine("Entered on", formatDateTime(e.enteredAt))
     }
 }
 
@@ -284,9 +287,9 @@ private fun RedeemDialog(
             Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Text(claim.emoji, fontSize = 34.sp)
+            Text(claim.category.label.uppercase(), color = accent, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.4.sp)
             Spacer(Modifier.height(6.dp))
-            Text(claim.rewardTitle, color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, lineHeight = 24.sp)
+            Text(claim.rewardTitle.uppercase(), color = Color.White, fontFamily = Anton, fontSize = 24.sp, textAlign = TextAlign.Center, lineHeight = 29.sp)
             Spacer(Modifier.height(16.dp))
 
             if (done) {
@@ -294,12 +297,12 @@ private fun RedeemDialog(
                 Box(
                     Modifier.size(150.dp).clip(CircleShape).background(GREEN_SOFT).border(2.dp, GREEN, CircleShape),
                     contentAlignment = Alignment.Center,
-                ) { Text("✓", color = GREEN, fontSize = 72.sp, fontWeight = FontWeight.Bold) }
+                ) { LineIcon(LineIcons.Check, GREEN, size = 72.dp) }
                 Spacer(Modifier.height(14.dp))
                 Text("REDEEMED", color = GREEN, fontFamily = Anton, fontSize = 32.sp)
-                Text("Folosit la ${formatDateTime(at)}", color = MUTED, fontSize = 13.sp)
+                Text("Used on ${formatDateTime(at)}", color = MUTED, fontSize = 13.sp)
                 Spacer(Modifier.height(20.dp))
-                ActionButton("GATA", enabled = true, onClick = onClose)
+                ActionButton("DONE", enabled = true, onClick = onClose)
                 return@Column
             }
 
@@ -317,18 +320,22 @@ private fun RedeemDialog(
                 } else {
                     Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.scale(pulse)) {
                         Text(formatClock(now), color = Color.White, fontFamily = Anton, fontSize = 34.sp)
-                        Text("CEAS LIVE", color = accent, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.4.sp)
+                        Text("LIVE CLOCK", color = accent, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.4.sp)
                     }
                 }
             }
             if (claim.redeemMethod == RedeemMethod.QR_SCAN) {
                 Spacer(Modifier.height(8.dp))
-                Text("🕒 ${formatClock(now)}", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    LineIcon(LineIcons.Clock, Color.White, size = 15.dp)
+                    Spacer(Modifier.width(6.dp))
+                    Text(formatClock(now), color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                }
             }
             Spacer(Modifier.height(12.dp))
             Text(claim.voucherCode, color = Color.White, fontFamily = FontFamily.Monospace, fontSize = 22.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
             Spacer(Modifier.height(4.dp))
-            Text("Se închide în ${secondsLeft}s", color = MUTED, fontSize = 12.sp)
+            Text("Closes in ${secondsLeft}s", color = MUTED, fontSize = 12.sp)
             Spacer(Modifier.height(14.dp))
             Text(claim.usageInstructions, color = MUTED, fontSize = 12.sp, lineHeight = 17.sp, textAlign = TextAlign.Center)
             Spacer(Modifier.height(18.dp))
@@ -352,7 +359,7 @@ private fun RedeemDialog(
             )
             if (RewardsConfig.SHOW_DEMO_PIN) {
                 Spacer(Modifier.height(6.dp))
-                Text("Demo: PIN-ul staff este ${RewardsConfig.DEMO_STAFF_PIN}", color = MUTED, fontSize = 11.sp)
+                Text("Demo: the staff PIN is ${RewardsConfig.DEMO_STAFF_PIN}", color = MUTED, fontSize = 11.sp)
             }
             (ui as? RedeemUi.Error)?.let {
                 Spacer(Modifier.height(8.dp))
@@ -360,13 +367,13 @@ private fun RedeemDialog(
             }
             Spacer(Modifier.height(16.dp))
             ActionButton(
-                if (ui == RedeemUi.Working) "SE VALIDEAZĂ…" else "CONFIRMĂ (STAFF) → REDEEMED",
+                if (ui == RedeemUi.Working) "VALIDATING…" else "CONFIRM (STAFF) → REDEEMED",
                 enabled = pin.length >= 4 && ui != RedeemUi.Working,
                 color = accent,
                 onClick = { onSubmitPin(pin) },
             )
             Spacer(Modifier.height(10.dp))
-            GhostButton("ÎNCHIDE", onClick = onClose)
+            GhostButton("CLOSE", onClick = onClose)
         }
     }
 }

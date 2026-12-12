@@ -37,9 +37,9 @@ private enum class HomeDestination { QUESTS, REWARDS, BRACELET }
 private data class ActionCard(val title: String, val sub: String, val accent: Color, val tint: Color, val opens: HomeDestination)
 
 private val actionCards = listOf(
-    ActionCard("QUEST-URI", "Strânge puncte și deblochează niveluri", GREEN, Color(0xFF0C0D0C), HomeDestination.QUESTS),
-    ActionCard("RECOMPENSE", "Perks, vouchere Nibiru și drop-uri Legendary din puncte", PINK, Color(0xFF120C14), HomeDestination.REWARDS),
-    ActionCard("BRĂȚARA MEA", "Scanează cipul NFC și adaugă punctele de pe brățară în cont", GREEN, Color(0xFF0A150E), HomeDestination.BRACELET),
+    ActionCard("QUESTS", "Earn points and unlock levels", GREEN, Color(0xFF0C0D0C), HomeDestination.QUESTS),
+    ActionCard("REWARDS", "Perks, Nibiru vouchers and Legendary drops for your points", PINK, Color(0xFF120C14), HomeDestination.REWARDS),
+    ActionCard("MY WRISTBAND", "Scan the NFC chip and add the points from your wristband to your account", GREEN, Color(0xFF0A150E), HomeDestination.BRACELET),
 )
 
 @Composable
@@ -79,7 +79,7 @@ fun HomeScreen(
     }
     val total = Duration.between(now, FESTIVAL_START).seconds.coerceAtLeast(0L)
 
-    // Videoul de fundal se termină la titlul "EXPLOREAZĂ" (cu fade în partea de jos)
+    // Videoul de fundal se termină la titlul "EXPLORE" (cu fade în partea de jos)
     var videoHeightPx by remember { mutableIntStateOf(0) }
     var containerCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
     val density = LocalDensity.current
@@ -105,7 +105,7 @@ fun HomeScreen(
         BrandHeader()
 
         // Hero
-        Text("7–11 IULIE 2027", color = GREEN, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.8.sp)
+        Text("7–11 JULY 2027", color = GREEN, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.8.sp)
         Spacer(Modifier.height(8.dp))
         Text(
             buildAnnotatedString {
@@ -119,8 +119,8 @@ fun HomeScreen(
 
         // Countdown
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            TimeBox(total / 86400, "ZILE", Modifier.weight(1f))
-            TimeBox((total % 86400) / 3600, "ORE", Modifier.weight(1f))
+            TimeBox(total / 86400, "DAYS", Modifier.weight(1f))
+            TimeBox((total % 86400) / 3600, "HRS", Modifier.weight(1f))
             TimeBox((total % 3600) / 60, "MIN", Modifier.weight(1f))
             TimeBox(total % 60, "SEC", Modifier.weight(1f))
         }
@@ -130,7 +130,7 @@ fun HomeScreen(
         AppCard(textured = true, contentPadding = CARD_PADDING, onClick = onOpenQuests) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                 Column(Modifier.weight(1f)) {
-                    Text("BALANȚĂ BRĂȚARĂ", color = MUTED, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.4.sp)
+                    Text("WRISTBAND BALANCE", color = MUTED, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.4.sp)
                     Spacer(Modifier.height(6.dp))
                     Row(verticalAlignment = Alignment.Bottom) {
                         Text("$balance", color = Color.White, fontFamily = Anton, fontSize = 40.sp)
@@ -146,7 +146,7 @@ fun HomeScreen(
             }
             Spacer(Modifier.height(8.dp))
             Text(
-                "${quests.count { it.done }} din ${quests.size} quest-uri completate",
+                "${quests.count { it.done }} of ${quests.size} quests completed",
                 color = MUTED, fontSize = 13.sp, lineHeight = 19.sp,
             )
         }
@@ -168,34 +168,22 @@ fun HomeScreen(
                         .border(1.dp, GREEN_BORDER, CircleShape)
                         .padding(horizontal = 10.dp, vertical = 4.dp)
                 ) {
-                    Text("⚡ DAILY QUEST · AI", color = GREEN, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 0.9.sp)
+                    Text("DAILY QUEST · AI", color = GREEN, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 0.9.sp)
                 }
-                Text("VERIFICĂ →", color = GREEN, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 0.8.sp)
+                Text("CHECK →", color = GREEN, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 0.8.sp)
             }
             Spacer(Modifier.height(16.dp))
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                Box(
-                    Modifier
-                        .size(48.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(GREEN_SOFT)
-                        .border(1.dp, GREEN_BORDER, RoundedCornerShape(14.dp)),
-                    contentAlignment = Alignment.Center,
-                ) { Text("🎒", fontSize = 24.sp) }
-                Column(Modifier.weight(1f)) {
-                    Text("Bag Check", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold)
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        "Scanează-ți geanta cu AI înainte de intrare ca să vezi rapid ce obiecte sunt permise în festival.",
-                        color = MUTED, fontSize = 12.sp, lineHeight = 18.sp,
-                    )
-                }
-            }
+            Text("BAG CHECK", color = Color.White, fontFamily = Anton, fontSize = 30.sp, lineHeight = 35.sp)
+            Spacer(Modifier.height(6.dp))
+            Text(
+                "Scan your bag with AI before entry to quickly see which items are allowed at the festival.",
+                color = MUTED, fontSize = 13.sp, lineHeight = 19.sp,
+            )
         }
 
         // Explorează
         SectionTitle(
-            "EXPLOREAZĂ",
+            "EXPLORE",
             Modifier
                 .onGloballyPositioned { title ->
                     containerCoords?.takeIf { it.isAttached }?.let { parent ->
@@ -227,19 +215,23 @@ fun HomeScreen(
         }
 
         // Următorul quest
-        SectionTitle("URMĂTORUL QUEST", Modifier.padding(top = 18.dp, bottom = 14.dp))
+        SectionTitle("NEXT QUEST", Modifier.padding(top = 18.dp, bottom = 14.dp))
         if (next != null) {
             AppCard(background = CARD_FEATURED, borderColor = GREEN_BORDER, textured = true, contentPadding = CARD_PADDING, onClick = onOpenQuests) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(next.title, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold, lineHeight = 23.sp, modifier = Modifier.weight(1f))
-                    Pill(if (next.reward != null) "🎁 ${next.reward}" else "+${next.points} PTS", GREEN, DARK_ON_GREEN)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.Top) {
+                    Column(Modifier.weight(1f)) {
+                        Text(next.title.uppercase(), color = Color.White, fontFamily = Anton, fontSize = 24.sp, lineHeight = 29.sp)
+                        Spacer(Modifier.height(4.dp))
+                        Text(next.location, color = MUTED, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, lineHeight = 18.sp)
+                    }
+                    QuestReward(next)
                 }
-                Spacer(Modifier.height(12.dp))
-                Text("📍 ${next.location} · 🕒 ${next.start} – ${next.end}", color = MUTED, fontSize = 12.sp, lineHeight = 18.sp)
+                Spacer(Modifier.height(10.dp))
+                Text(next.scheduleLine(), color = Color(0xFFC7CCD6), fontSize = 13.sp, lineHeight = 19.sp)
             }
         } else {
             AppCard(contentPadding = CARD_PADDING) {
-                Text("Ai terminat toate quest-urile 🔥", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                Text("You've finished all the quests", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold)
             }
         }
     }

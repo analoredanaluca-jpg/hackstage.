@@ -61,7 +61,7 @@ fun QuestsScreen(vm: QuestsViewModel, onOpenRoute: (String) -> Unit, onBack: () 
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text("RESETARE QUEST-URI", color = GREEN, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.sp)
+            Text("QUESTS RESET IN", color = GREEN, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.sp)
             Box(Modifier.clip(RoundedCornerShape(8.dp)).background(Color(0x73000000)).padding(horizontal = 10.dp, vertical = 4.dp)) {
                 Text(timer, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
             }
@@ -69,24 +69,24 @@ fun QuestsScreen(vm: QuestsViewModel, onOpenRoute: (String) -> Unit, onBack: () 
         Spacer(Modifier.height(16.dp))
 
         Text(
-            "← ÎNAPOI", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold,
+            "← BACK", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold,
             modifier = Modifier.clickable(onClick = onBack).padding(vertical = 4.dp),
         )
         Spacer(Modifier.height(16.dp))
 
         // Hero
-        Text("7–11 IULIE · FESTIVAL QUESTS", color = GREEN, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.8.sp)
+        Text("7–11 JULY · FESTIVAL QUESTS", color = GREEN, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.8.sp)
         Spacer(Modifier.height(8.dp))
         Text(
             buildAnnotatedString {
-                append("FĂ QUEST-URI,\nCÂȘTIGĂ ")
-                withStyle(SpanStyle(color = GREEN)) { append("RECOMPENSE") }
+                append("DO QUESTS,\nEARN ")
+                withStyle(SpanStyle(color = GREEN)) { append("REWARDS") }
             },
             color = Color.White, fontFamily = Anton, fontSize = 44.sp, lineHeight = 54.sp,
         )
         Spacer(Modifier.height(12.dp))
         Text(
-            "Scanează codurile din festival, strânge puncte pe brățară și deblochează premii exclusive.",
+            "Scan codes around the festival, collect points on your wristband and unlock exclusive prizes.",
             color = MUTED, fontSize = 14.sp, lineHeight = 21.sp,
         )
         Spacer(Modifier.height(24.dp))
@@ -98,9 +98,9 @@ fun QuestsScreen(vm: QuestsViewModel, onOpenRoute: (String) -> Unit, onBack: () 
         AppCard(background = CARD_FEATURED, borderColor = GREEN_BORDER, textured = true, onClick = { onOpenRoute("rewards") }) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                 Column(Modifier.weight(1f)) {
-                    Text("SOLD: ${"%,d".format(java.util.Locale.US, balance).replace(',', '.')} PUNCTE", color = Color.White, fontFamily = Anton, fontSize = 24.sp)
+                    Text("BALANCE: ${"%,d".format(java.util.Locale.US, balance)} POINTS", color = Color.White, fontFamily = Anton, fontSize = 24.sp)
                     Spacer(Modifier.height(4.dp))
-                    Text("Instant Perks, vouchere Nibiru și Legendary Drops & Raffles", color = MUTED, fontSize = 13.sp, lineHeight = 19.sp)
+                    Text("Instant Perks, Nibiru vouchers and Legendary Drops & Raffles", color = MUTED, fontSize = 13.sp, lineHeight = 19.sp)
                 }
                 ChevronCircle(GREEN)
             }
@@ -113,23 +113,23 @@ fun QuestsScreen(vm: QuestsViewModel, onOpenRoute: (String) -> Unit, onBack: () 
             verticalAlignment = Alignment.CenterVertically,
         ) {
             SectionTitle("LINE-UP QUESTS")
-            Text("${shown.size} afișate", color = MUTED, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            Text("${shown.size} shown", color = MUTED, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
         }
 
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            TabPill("Disponibile (${quests.count { !it.done }})", !showDone, Modifier.weight(1f)) { showDone = false }
-            TabPill("Completate (${quests.count { it.done }})", showDone, Modifier.weight(1f)) { showDone = true }
+            TabPill("Available (${quests.count { !it.done }})", !showDone, Modifier.weight(1f)) { showDone = false }
+            TabPill("Completed (${quests.count { it.done }})", showDone, Modifier.weight(1f)) { showDone = true }
         }
         Spacer(Modifier.height(18.dp))
 
         if (shown.isEmpty()) {
             AppCard {
                 Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("Niciun quest aici încă", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                    Text("No quests here yet", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        if (!showDone) "Ai terminat toate quest-urile disponibile! 🔥"
-                        else "Apasă pe un quest disponibil pentru a-l marca completat.",
+                        if (!showDone) "You've finished all the available quests."
+                        else "Tap an available quest to mark it as completed.",
                         color = MUTED, fontSize = 13.sp, textAlign = TextAlign.Center, lineHeight = 19.sp,
                     )
                 }

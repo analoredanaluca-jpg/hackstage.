@@ -24,6 +24,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
@@ -64,8 +65,8 @@ fun ProofScreen(vm: QuestsViewModel, questId: Int, onBack: () -> Unit) {
     fun addPhoto(bytes: ByteArray, bmp: Bitmap) {
         val hash = sha256(bytes)
         when {
-            photos.size >= q.photosNeeded -> message = "Ai deja toate pozele necesare."
-            photos.any { it.hash == hash } -> message = "Aceeași poză nu poate fi folosită de două ori."
+            photos.size >= q.photosNeeded -> message = "You already have all the photos you need."
+            photos.any { it.hash == hash } -> message = "The same photo can't be used twice."
             else -> {
                 photos.add(ProofPhoto(bmp, hash, System.currentTimeMillis()))
                 message = null
@@ -84,7 +85,7 @@ fun ProofScreen(vm: QuestsViewModel, questId: Int, onBack: () -> Unit) {
                     ?: return@withContext null
                 bytes to bmp
             }
-            if (loaded != null) addPhoto(loaded.first, loaded.second) else message = "Nu am putut citi poza."
+            if (loaded != null) addPhoto(loaded.first, loaded.second) else message = "Couldn't read the photo."
         }
     }
     val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicturePreview()) { bmp: Bitmap? ->
@@ -104,62 +105,51 @@ fun ProofScreen(vm: QuestsViewModel, questId: Int, onBack: () -> Unit) {
             .padding(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 56.dp),
     ) {
         Text(
-            "← ÎNAPOI", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold,
+            "← BACK", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold,
             modifier = Modifier.clickable(onClick = onBack).padding(vertical = 14.dp),
         )
 
-        Text("SIDEQUEST · +${q.points} PUNCTE", color = GREEN, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.8.sp)
+        Text("SIDEQUEST · +${q.points} POINTS", color = GREEN, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.8.sp)
         Spacer(Modifier.height(8.dp))
         Text(q.title.uppercase(), color = Color.White, fontFamily = Anton, fontSize = 38.sp, lineHeight = 46.sp)
         Spacer(Modifier.height(10.dp))
         Text(q.description, color = MUTED, fontSize = 14.sp, lineHeight = 21.sp)
         Spacer(Modifier.height(14.dp))
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Chip("📍 ${q.location}")
-            if (q.frequencyLabel.isNotBlank()) Chip("🔁 ${q.frequencyLabel}")
-        }
+        Text(q.location, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+        Spacer(Modifier.height(2.dp))
+        Text(q.scheduleLine(), color = MUTED, fontSize = 13.sp)
         Spacer(Modifier.height(20.dp))
 
         when {
             q.done -> AppCard(background = CARD_FEATURED, borderColor = GREEN_BORDER, textured = true, contentPadding = PaddingValues(24.dp)) {
-                Text("COMPLETAT ✓", color = GREEN, fontFamily = Anton, fontSize = 30.sp)
+                Text("COMPLETED", color = GREEN, fontFamily = Anton, fontSize = 30.sp)
                 Spacer(Modifier.height(6.dp))
-                Text("Ai primit +${q.points} puncte. Poți să te întorci la quest-uri.", color = MUTED, fontSize = 14.sp, lineHeight = 21.sp)
+                Text("You earned +${q.points} points. You can head back to your quests.", color = MUTED, fontSize = 14.sp, lineHeight = 21.sp)
             }
 
             q.comingSoon -> AppCard(contentPadding = PaddingValues(24.dp)) {
-                Text("ÎN CURÂND", color = Color.White, fontFamily = Anton, fontSize = 26.sp)
+                Text("COMING SOON", color = Color.White, fontFamily = Anton, fontSize = 26.sp)
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    "Are nevoie de două telefoane (NFC sau QR dinamic) și se adaugă într-un pas următor.",
+                    "This needs two phones (NFC or dynamic QR) and is coming in a future update.",
                     color = MUTED, fontSize = 14.sp, lineHeight = 21.sp,
                 )
             }
 
             locked -> AppCard(contentPadding = PaddingValues(24.dp)) {
-                Text("INDISPONIBIL ACUM", color = Color.White, fontFamily = Anton, fontSize = 26.sp)
+                Text("NOT AVAILABLE NOW", color = Color.White, fontFamily = Anton, fontSize = 26.sp)
                 Spacer(Modifier.height(6.dp))
-                Text("Quest-ul e activ doar între ${q.start} și ${q.end}.", color = MUTED, fontSize = 14.sp)
+                Text("This quest is only active between ${q.start} and ${q.end}.", color = MUTED, fontSize = 14.sp)
             }
 
             else -> {
                 // Checklist dovezi
                 AppCard(textured = true, contentPadding = PaddingValues(20.dp)) {
-                    Text("DOVEZI NECESARE", color = MUTED, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.4.sp)
+                    Text("REQUIRED PROOF", color = MUTED, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.4.sp)
                     Spacer(Modifier.height(10.dp))
-                    q.codeSteps.forEachIndexed { i, label ->
-                        Text(
-                            "${if (i in verified) "✅" else "⬜"}  $label",
-                            color = if (i in verified) GREEN else Color.White,
-                            fontSize = 14.sp, lineHeight = 21.sp, modifier = Modifier.padding(vertical = 3.dp),
-                        )
-                    }
+                    q.codeSteps.forEachIndexed { i, label -> ChecklistRow(label, done = i in verified) }
                     if (q.photosNeeded > 0) {
-                        Text(
-                            "${if (photosDone) "✅" else "⬜"}  Poze: ${photos.size}/${q.photosNeeded} — ${q.photoHint}",
-                            color = if (photosDone) GREEN else Color.White,
-                            fontSize = 14.sp, lineHeight = 21.sp, modifier = Modifier.padding(vertical = 3.dp),
-                        )
+                        ChecklistRow("Photos: ${photos.size}/${q.photosNeeded} — ${q.photoHint}", done = photosDone)
                     }
                 }
 
@@ -168,7 +158,7 @@ fun ProofScreen(vm: QuestsViewModel, questId: Int, onBack: () -> Unit) {
                     Spacer(Modifier.height(14.dp))
                     AppCard(contentPadding = PaddingValues(20.dp)) {
                         Text(
-                            "COD ${nextStep + 1}/${q.codeSteps.size}",
+                            "CODE ${nextStep + 1}/${q.codeSteps.size}",
                             color = MUTED, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.4.sp,
                         )
                         Spacer(Modifier.height(10.dp))
@@ -180,7 +170,7 @@ fun ProofScreen(vm: QuestsViewModel, questId: Int, onBack: () -> Unit) {
                                 .border(1.dp, BORDER, RoundedCornerShape(14.dp))
                                 .padding(horizontal = 14.dp, vertical = 14.dp),
                         ) {
-                            if (codeInput.isEmpty()) Text("Introdu codul...", color = MUTED, fontSize = 15.sp)
+                            if (codeInput.isEmpty()) Text("Enter the code...", color = MUTED, fontSize = 15.sp)
                             BasicTextField(
                                 value = codeInput,
                                 onValueChange = { codeInput = it },
@@ -194,18 +184,18 @@ fun ProofScreen(vm: QuestsViewModel, questId: Int, onBack: () -> Unit) {
                             val hint = QuestPointsConfig.DEMO_CODES[q.id]?.getOrNull(nextStep)
                             if (hint != null) {
                                 Spacer(Modifier.height(6.dp))
-                                Text("Cod de test: $hint", color = MUTED, fontSize = 12.sp)
+                                Text("Test code: $hint", color = MUTED, fontSize = 12.sp)
                             }
                         }
                         Spacer(Modifier.height(12.dp))
-                        ProofButton("VERIFICĂ CODUL →", filled = true, enabled = codeInput.isNotBlank()) {
+                        ProofButton("CHECK CODE →", filled = true, enabled = codeInput.isNotBlank()) {
                             val expected = QuestPointsConfig.DEMO_CODES[q.id]?.getOrNull(nextStep)
                             if (expected != null && codeInput.trim().equals(expected, ignoreCase = true)) {
                                 verified = verified + nextStep
                                 codeInput = ""
                                 message = null
                             } else {
-                                message = "Cod invalid. Încearcă din nou."
+                                message = "Invalid code. Please try again."
                             }
                         }
                     }
@@ -215,11 +205,11 @@ fun ProofScreen(vm: QuestsViewModel, questId: Int, onBack: () -> Unit) {
                 if (q.photosNeeded > 0) {
                     Spacer(Modifier.height(14.dp))
                     AppCard(contentPadding = PaddingValues(20.dp)) {
-                        Text("POZE", color = MUTED, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.4.sp)
+                        Text("PHOTOS", color = MUTED, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.4.sp)
                         Spacer(Modifier.height(10.dp))
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            ProofButton("📷 Fă poză", filled = false, enabled = !photosDone, modifier = Modifier.weight(1f)) { camera.launch(null) }
-                            ProofButton("🖼️ Galerie", filled = false, enabled = !photosDone, modifier = Modifier.weight(1f)) {
+                            ProofButton("TAKE PHOTO", filled = false, enabled = !photosDone, modifier = Modifier.weight(1f)) { camera.launch(null) }
+                            ProofButton("GALLERY", filled = false, enabled = !photosDone, modifier = Modifier.weight(1f)) {
                                 gallery.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                             }
                         }
@@ -241,7 +231,7 @@ fun ProofScreen(vm: QuestsViewModel, questId: Int, onBack: () -> Unit) {
                         }
                         Spacer(Modifier.height(12.dp))
                         Text(
-                            "Acum se salvează hash-ul și ora pozei și se blochează refolosirea ei. Analiza cu ML Kit (obiecte, fețe, text) se adaugă într-un pas următor.",
+                            "For now, the photo's hash and time are saved so it can't be reused. ML Kit analysis (objects, faces, text) is coming in a future update.",
                             color = MUTED, fontSize = 12.sp, lineHeight = 18.sp,
                         )
                     }
@@ -253,12 +243,22 @@ fun ProofScreen(vm: QuestsViewModel, questId: Int, onBack: () -> Unit) {
                 }
 
                 Spacer(Modifier.height(16.dp))
-                ProofButton("FINALIZEAZĂ · +${q.points} PUNCTE", filled = true, enabled = ready) {
+                ProofButton("FINISH · +${q.points} POINTS", filled = true, enabled = ready) {
                     val ok = vm.completeWithPhotos(q.id, photos.map { it.hash })
-                    if (!ok) message = "Una dintre poze a mai fost folosită la alt quest."
+                    if (!ok) message = "One of these photos was already used for another quest."
                 }
             }
         }
+    }
+}
+
+/** Rând din checklist: cerc gol cât timp lipsește, cerc cu ✓ verde când e gata. */
+@Composable
+private fun ChecklistRow(text: String, done: Boolean) {
+    Row(Modifier.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        LineIcon(if (done) LineIcons.CheckCircle else LineIcons.Circle, if (done) GREEN else MUTED, size = 18.dp)
+        Spacer(Modifier.width(10.dp))
+        Text(text, color = if (done) GREEN else Color.White, fontSize = 14.sp, lineHeight = 21.sp)
     }
 }
 
@@ -268,6 +268,7 @@ private fun ProofButton(
     filled: Boolean,
     enabled: Boolean,
     modifier: Modifier = Modifier,
+    icon: ImageVector? = null,
     onClick: () -> Unit,
 ) {
     val bg = when {
@@ -281,10 +282,13 @@ private fun ProofButton(
         m.clickable(enabled = enabled, onClick = onClick).padding(vertical = 13.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Text(
-            text,
-            color = if (filled) DARK_ON_GREEN else if (enabled) Color.White else MUTED,
-            fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 0.6.sp,
-        )
+        val fg = if (filled) DARK_ON_GREEN else if (enabled) Color.White else MUTED
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (icon != null) {
+                LineIcon(icon, fg, size = 16.dp)
+                Spacer(Modifier.width(8.dp))
+            }
+            Text(text, color = fg, fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 0.6.sp)
+        }
     }
 }

@@ -1,5 +1,14 @@
 package com.example.questsapp.ui
 
+import android.graphics.Bitmap
+import android.graphics.BitmapShader
+import android.graphics.Matrix
+import android.graphics.Paint
+import android.graphics.Shader
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
+
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -16,7 +25,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import kotlin.math.abs
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -27,35 +39,56 @@ import com.example.questsapp.data.Quest
 import kotlin.math.floor
 import kotlin.math.sin
 
-// ---------- Textura "film grain" ----------
-private data class GrainDot(val x: Float, val y: Float, val light: Boolean, val alpha: Float, val size: Float)
+// ---------- Textura "film grain" (ca fundalul cardurilor de pe site-ul BP) ----------
+/**
+ * O dală de zgomot: fiecare pixel are altă nuanță, deschisă sau închisă, foarte slabă.
+ * Repetată pe tot cardul dă efectul de "nisip" fin de pe site, nu puncte izolate.
+ */
+/** Intensitatea nisipului: mai mare = mai vizibil (max. alpha pe 255 pentru granulele deschise / închise). */
+private const val GRAIN_LIGHT = 16
+private const val GRAIN_DARK = 24
 
-private fun frac(v: Double) = v - floor(v)
+/** Mărimea unui "fir de nisip", în dp. Mai mic = mai fin. */
+private const val GRAIN_DP = 0.9f
 
-private val GRAIN_DOTS = List(260) { i ->
-    val x = frac(sin(i * 12.9898 + 78.233) * 43758.5453)
-    val y = frac(sin(i * 93.9898 + 19.133) * 24634.6345)
-    val v = frac(sin(i * 45.164 + 91.7) * 19283.123)
-    val light = v > 0.45
-    val base = 0.035 + (v % 0.045)
-    GrainDot(
-        x = x.toFloat(),
-        y = y.toFloat(),
-        light = light,
-        alpha = (if (light) base else base * 2.4).toFloat().coerceIn(0f, 1f),
-        size = if (v > 0.85) 2f else 1.5f,
-    )
+private val NOISE_TILE: Bitmap by lazy {
+    val size = 192
+    val rnd = java.util.Random(20270707)
+    val raw = FloatArray(size * size) { rnd.nextFloat() * 2f - 1f }
+
+    // Blur ușor: jumătate zgomot original + jumătate blur 3×3. Înmoaie granulele fără să le lipească
+    // în pete. Marginile se repetă, ca dala să se îmbine fără cusături.
+    val blurred = FloatArray(size * size) { i ->
+        val x = i % size
+        val y = i / size
+        var sum = 0f
+        for (dy in -1..1) for (dx in -1..1) {
+            sum += raw[((y + dy + size) % size) * size + (x + dx + size) % size]
+        }
+        sum / 9f
+    }
+    val soft = FloatArray(size * size) { i -> 0.5f * raw[i] + 0.5f * blurred[i] }
+
+    // Blur-ul micșorează contrastul: îl readucem la scară, apoi îl transformăm în pixeli albi/negri transparenți.
+    val std = kotlin.math.sqrt(soft.fold(0f) { acc, v -> acc + v * v } / soft.size)
+    val pixels = IntArray(size * size) { i ->
+        val v = (soft[i] / (2.5f * std)).coerceIn(-1f, 1f)
+        if (v >= 0f) android.graphics.Color.argb((v * GRAIN_LIGHT).toInt(), 255, 255, 255)
+        else android.graphics.Color.argb((-v * GRAIN_DARK).toInt(), 0, 0, 0)
+    }
+    Bitmap.createBitmap(pixels, size, size, Bitmap.Config.ARGB_8888)
 }
 
-fun Modifier.grain(): Modifier = drawBehind {
-    val px = 1.dp.toPx()
-    GRAIN_DOTS.forEach { d ->
-        drawRect(
-            color = if (d.light) Color.White else Color.Black,
-            topLeft = Offset(d.x * size.width, d.y * size.height),
-            size = Size(d.size * px, d.size * px),
-            alpha = d.alpha,
-        )
+fun Modifier.grain(): Modifier = drawWithCache {
+    val scale = GRAIN_DP * density
+    val paint = Paint().apply {
+        isFilterBitmap = true
+        shader = BitmapShader(NOISE_TILE, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT).apply {
+            setLocalMatrix(Matrix().apply { setScale(scale, scale) })
+        }
+    }
+    onDrawBehind {
+        drawIntoCanvas { it.nativeCanvas.drawRect(0f, 0f, size.width, size.height, paint) }
     }
 }
 
@@ -65,7 +98,7 @@ fun AppCard(
     modifier: Modifier = Modifier,
     background: Color = CARD,
     borderColor: Color = BORDER,
-    textured: Boolean = false,
+    textured: Boolean = true,
     contentPadding: PaddingValues = PaddingValues(18.dp),
     onClick: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
@@ -76,9 +109,35 @@ fun AppCard(
         .clip(shape)
         .background(background)
     if (textured) m = m.grain()
-    m = m.border(BorderStroke(1.dp, borderColor), shape)
+    m = m
+        .background(CARD_LIGHTING)
+        .border(BorderStroke(1.dp, cardBorderBrush(borderColor)), shape)
     if (onClick != null) m = m.clickable(onClick = onClick)
     Column(modifier = m.padding(contentPadding), content = content)
+}
+
+/** Lumină sus, umbră jos, ca și cum cardul ar fi luminat de deasupra. */
+private val CARD_LIGHTING = Brush.verticalGradient(
+    0f to Color.White.copy(alpha = 0.045f),
+    0.35f to Color.Transparent,
+    0.7f to Color.Transparent,
+    1f to Color.Black.copy(alpha = 0.22f),
+)
+
+/**
+ * Border-ul prinde și el lumina: mai deschis sus, se stinge jos.
+ * La border-ele colorate (verde, roz) efectul e mult mai slab, ca să-și păstreze culoarea.
+ */
+private fun cardBorderBrush(color: Color): Brush {
+    val neutral = abs(color.red - color.green) < 0.06f && abs(color.green - color.blue) < 0.06f
+    return if (neutral) Brush.verticalGradient(
+        0f to Color.White.copy(alpha = 0.16f),
+        0.5f to color,
+        1f to Color.White.copy(alpha = 0.025f),
+    ) else Brush.verticalGradient(
+        0f to color,
+        1f to color.copy(alpha = color.alpha * 0.6f),
+    )
 }
 
 @Composable
@@ -90,15 +149,21 @@ fun Pill(text: String, bg: Color, fg: Color, modifier: Modifier = Modifier, bord
     }
 }
 
+/** Etichetă mică, ca pe site-ul BP: opțional cu o iconiță subțire în față (ex. ✓ verde). */
 @Composable
-fun Chip(text: String) {
-    Box(
+fun Chip(text: String, icon: ImageVector? = null, iconTint: Color = MUTED) {
+    Row(
         Modifier
-            .clip(CircleShape)
+            .clip(RoundedCornerShape(8.dp))
             .background(CARD_ELEVATED)
-            .border(1.dp, BORDER, CircleShape)
-            .padding(horizontal = 10.dp, vertical = 6.dp)
+            .border(1.dp, BORDER, RoundedCornerShape(8.dp))
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
+        if (icon != null) {
+            LineIcon(icon, iconTint, size = 14.dp)
+            Spacer(Modifier.width(6.dp))
+        }
         Text(text, color = Color(0xFFC7CCD6), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
     }
 }
@@ -153,7 +218,7 @@ fun ProgressCard(points: Int, goal: Int, onClick: (() -> Unit)? = null, trailing
     val remaining = (goal - points).coerceAtLeast(0)
     AppCard(background = CARD_ELEVATED, borderColor = Color(0x24FFFFFF), onClick = onClick) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text("BALANȚĂ BRĂȚARĂ", color = MUTED, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.4.sp)
+            Text("WRISTBAND BALANCE", color = MUTED, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.4.sp)
             Pill(trailing, Color(0x0FFFFFFF), Color.White, bordered = true)
         }
         Spacer(Modifier.height(8.dp))
@@ -169,16 +234,34 @@ fun ProgressCard(points: Int, goal: Int, onClick: (() -> Unit)? = null, trailing
         Spacer(Modifier.height(12.dp))
         Text(
             buildAnnotatedString {
-                append("Mai ai nevoie de ")
-                withStyle(SpanStyle(color = GREEN, fontWeight = FontWeight.Bold)) { append("$remaining puncte") }
-                append(" pentru Golden Circle Merch.")
+                append("You need ")
+                withStyle(SpanStyle(color = GREEN, fontWeight = FontWeight.Bold)) { append("$remaining more points") }
+                append(" for Golden Circle Merch.")
             },
             color = MUTED, fontSize = 12.sp, lineHeight = 18.sp,
         )
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+/** "All day · 1 / day" or "18:00 – 20:00 · 1 / day" (like "873 km · 11 h 30" on the BP site). */
+fun Quest.scheduleLine(): String {
+    val time = if (start == "00:00" && end == "23:59") "All day" else "$start – $end"
+    return listOf(time, frequencyLabel).filter { it.isNotBlank() }.joinToString(" · ")
+}
+
+/** Punctele în dreapta, mari, ca prețul de pe biletele BP. */
+@Composable
+fun QuestReward(q: Quest) {
+    when {
+        q.done -> Pill("COMPLETED", CARD_ELEVATED, MUTED, bordered = true)
+        q.reward != null -> Pill(q.reward.uppercase(), GREEN, DARK_ON_GREEN)
+        else -> Column(horizontalAlignment = Alignment.End) {
+            Text("+${q.points}", color = GREEN, fontFamily = Anton, fontSize = 30.sp, lineHeight = 34.sp)
+            Text("points", color = MUTED, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+        }
+    }
+}
+
 @Composable
 fun QuestCard(q: Quest, onToggle: () -> Unit) {
     val featured = q.featured && !q.done
@@ -192,23 +275,20 @@ fun QuestCard(q: Quest, onToggle: () -> Unit) {
             Pill("BONUS MAINSTAGE", GREEN, DARK_ON_GREEN, modifier = Modifier.align(Alignment.Start))
             Spacer(Modifier.height(12.dp))
         }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Top) {
-            Text(q.title, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold, lineHeight = 23.sp, modifier = Modifier.weight(1f))
-            when {
-                q.done -> Pill("COMPLETAT ✓", CARD_ELEVATED, MUTED, bordered = true)
-                q.reward != null -> Pill("🎁 ${q.reward}", Color.White, BG)
-                else -> Pill("+${q.points} PTS", GREEN, DARK_ON_GREEN)
+        // Ca pe cardurile de bilete BP: titlu mare + detalii în text gri, punctele mari în dreapta. Fără iconițe.
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.Top) {
+            Column(Modifier.weight(1f)) {
+                Text(q.title.uppercase(), color = Color.White, fontFamily = Anton, fontSize = 24.sp, lineHeight = 29.sp)
+                Spacer(Modifier.height(4.dp))
+                Text(q.location, color = MUTED, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, lineHeight = 18.sp)
             }
+            QuestReward(q)
         }
+        Spacer(Modifier.height(10.dp))
+        Text(q.scheduleLine(), color = Color(0xFFC7CCD6), fontSize = 13.sp, lineHeight = 19.sp)
         Spacer(Modifier.height(14.dp))
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Chip("📍 ${q.location}")
-            Chip("🕒 ${q.start} – ${q.end}")
-            if (q.frequencyLabel.isNotBlank()) Chip("🔁 ${q.frequencyLabel}")
-        }
-        Spacer(Modifier.height(12.dp))
         Text(
-            if (q.comingSoon) "În curând" else if (q.route != null) "Apasă ca să deschizi →" else if (q.done) "Apasă pt. undo" else "Apasă pt. check-in →",
+            if (q.comingSoon) "Coming soon" else if (q.route != null) "Tap to open →" else if (q.done) "Tap to undo" else "Tap to check in →",
             color = GREEN.copy(alpha = 0.85f), fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
         )
     }

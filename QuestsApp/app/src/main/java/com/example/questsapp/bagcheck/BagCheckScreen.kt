@@ -23,6 +23,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.SpanStyle
@@ -56,7 +57,7 @@ fun BagCheckScreen(apiKey: String, modifier: Modifier = Modifier, onResult: (Bag
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch {
             val bmp = withContext(Dispatchers.IO) { decodeSampled(context, uri, 1600) }
-            if (bmp != null) { photo = bmp; result = null; error = null } else error = "Nu am putut citi poza."
+            if (bmp != null) { photo = bmp; result = null; error = null } else error = "Couldn't read the photo."
         }
     }
     val cameraLauncher = rememberLauncherForActivityResult(ActivityResultContracts.TakePicturePreview()) { bmp ->
@@ -64,7 +65,7 @@ fun BagCheckScreen(apiKey: String, modifier: Modifier = Modifier, onResult: (Bag
     }
 
     fun verify() {
-        val bmp = photo ?: run { error = "Alege o poză mai întâi!"; return }
+        val bmp = photo ?: run { error = "Pick a photo first!"; return }
         error = null
         loading = true
         scope.launch {
@@ -74,7 +75,7 @@ fun BagCheckScreen(apiKey: String, modifier: Modifier = Modifier, onResult: (Bag
                 result = r
                 onResult(r)
             } catch (e: Exception) {
-                error = e.message ?: "Nu am putut contacta serverul."
+                error = e.message ?: "Couldn't reach the server."
             } finally {
                 loading = false
             }
@@ -87,7 +88,7 @@ fun BagCheckScreen(apiKey: String, modifier: Modifier = Modifier, onResult: (Bag
             .padding(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 56.dp),
     ) {
         // Hero
-        Text("⚡ DAILY QUEST · AI", color = GREEN, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.8.sp)
+        Text("DAILY QUEST · AI", color = GREEN, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.8.sp)
         Spacer(Modifier.height(8.dp))
         Text(
             buildAnnotatedString {
@@ -98,7 +99,7 @@ fun BagCheckScreen(apiKey: String, modifier: Modifier = Modifier, onResult: (Bag
         )
         Spacer(Modifier.height(10.dp))
         Text(
-            "Încarcă o poză cu obiectele tale ca să vezi dacă sunt permise la intrare.",
+            "Upload a photo of your items to see if they're allowed at the gate.",
             color = MUTED, fontSize = 14.sp, lineHeight = 21.sp,
         )
         Spacer(Modifier.height(24.dp))
@@ -106,8 +107,8 @@ fun BagCheckScreen(apiKey: String, modifier: Modifier = Modifier, onResult: (Bag
         // Card încărcare poză
         AppCard(textured = true, contentPadding = PaddingValues(20.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinePill("📷 Fă poză", !loading, Modifier.weight(1f)) { cameraLauncher.launch(null) }
-                OutlinePill("🖼️ Galerie", !loading, Modifier.weight(1f)) {
+                OutlinePill("TAKE PHOTO", !loading, Modifier.weight(1f)) { cameraLauncher.launch(null) }
+                OutlinePill("GALLERY", !loading, Modifier.weight(1f)) {
                     galleryLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                 }
             }
@@ -118,7 +119,7 @@ fun BagCheckScreen(apiKey: String, modifier: Modifier = Modifier, onResult: (Bag
                 Spacer(Modifier.height(16.dp))
                 Image(
                     bitmap = shown.asImageBitmap(),
-                    contentDescription = "Poza încărcată",
+                    contentDescription = "Uploaded photo",
                     contentScale = ContentScale.Fit,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -128,10 +129,7 @@ fun BagCheckScreen(apiKey: String, modifier: Modifier = Modifier, onResult: (Bag
                 )
                 if (sensitive) {
                     Spacer(Modifier.height(10.dp))
-                    Text(
-                        "🔒 Date sensibile detectate — poza a fost blurată automat!",
-                        color = RED, fontSize = 13.sp, fontWeight = FontWeight.Bold, lineHeight = 19.sp,
-                    )
+                    Pill("SENSITIVE DATA · PHOTO AUTO-BLURRED", RED_BG, RED)
                 }
             }
 
@@ -150,7 +148,7 @@ fun BagCheckScreen(apiKey: String, modifier: Modifier = Modifier, onResult: (Bag
                         CircularProgressIndicator(Modifier.size(16.dp), color = DARK_ON_GREEN, strokeWidth = 2.dp)
                     }
                     Text(
-                        if (loading) "SE VERIFICĂ..." else "VERIFICĂ BAGAJUL →",
+                        if (loading) "CHECKING..." else "CHECK MY BAG →",
                         color = DARK_ON_GREEN, fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 0.8.sp,
                     )
                 }
@@ -172,16 +170,16 @@ fun BagCheckScreen(apiKey: String, modifier: Modifier = Modifier, onResult: (Bag
                 textured = true,
                 contentPadding = PaddingValues(horizontal = 24.dp, vertical = 22.dp),
             ) {
-                Text("REZULTAT", color = MUTED, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.4.sp)
+                Text("RESULT", color = MUTED, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.4.sp)
                 Spacer(Modifier.height(6.dp))
                 Text(statusLabel(r.overallStatus), color = accent, fontFamily = Anton, fontSize = 30.sp, lineHeight = 36.sp)
                 if (r.fastLane) {
                     Spacer(Modifier.height(10.dp))
-                    Pill("⚡ ELIGIBIL FAST LANE", GREEN, DARK_ON_GREEN)
+                    Pill("FAST LANE ELIGIBLE", GREEN, DARK_ON_GREEN)
                 }
-                if (r.messageRo.isNotBlank()) {
+                if (r.messageEn.isNotBlank()) {
                     Spacer(Modifier.height(12.dp))
-                    Text(r.messageRo, color = Color(0xFFC7CCD6), fontSize = 14.sp, lineHeight = 21.sp)
+                    Text(r.messageEn, color = Color(0xFFC7CCD6), fontSize = 14.sp, lineHeight = 21.sp)
                 }
                 if (r.items.isNotEmpty()) {
                     Spacer(Modifier.height(16.dp))
@@ -206,20 +204,17 @@ private fun OutlinePill(text: String, enabled: Boolean, modifier: Modifier = Mod
             .padding(vertical = 12.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Text(
-            text,
-            color = if (enabled) Color.White else MUTED,
-            fontSize = 13.sp, fontWeight = FontWeight.Bold,
-        )
+        val fg = if (enabled) Color.White else MUTED
+        Text(text, color = fg, fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 0.6.sp)
     }
 }
 
 @Composable
 private fun ItemRow(item: DetectedItem) {
     val (color, bg, label) = when (item.status) {
-        "allowed" -> Triple(GREEN, CARD_FEATURED, "PERMIS")
-        "manual_review" -> Triple(AMBER, AMBER_BG, "VERIFICARE")
-        else -> Triple(RED, RED_BG, "INTERZIS")
+        "allowed" -> Triple(GREEN, CARD_FEATURED, "ALLOWED")
+        "manual_review" -> Triple(AMBER, AMBER_BG, "CHECK")
+        else -> Triple(RED, RED_BG, "PROHIBITED")
     }
     val shape = RoundedCornerShape(14.dp)
     Row(
@@ -237,7 +232,7 @@ private fun ItemRow(item: DetectedItem) {
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(item.nameRo, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                Text(item.nameEn, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                 Box(
                     Modifier
                         .clip(CircleShape)
@@ -248,9 +243,9 @@ private fun ItemRow(item: DetectedItem) {
                     Text(label, color = color, fontSize = 9.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 0.8.sp)
                 }
             }
-            if (item.reasonRo.isNotBlank()) {
+            if (item.reasonEn.isNotBlank()) {
                 Spacer(Modifier.height(4.dp))
-                Text(item.reasonRo, color = MUTED, fontSize = 12.sp, lineHeight = 18.sp)
+                Text(item.reasonEn, color = MUTED, fontSize = 12.sp, lineHeight = 18.sp)
             }
         }
     }
@@ -271,10 +266,10 @@ private fun overallBg(s: String) = when (s) {
 }
 
 private fun statusLabel(s: String) = when (s) {
-    "approved" -> "✅ APROBAT"
-    "warning_manual_check" -> "⚠️ VERIFICARE MANUALĂ LA POARTĂ"
-    "prohibited_found" -> "⛔ OBIECTE INTERZISE"
-    "retake_needed" -> "📷 REFĂ POZA"
+    "approved" -> "APPROVED"
+    "warning_manual_check" -> "MANUAL CHECK AT THE GATE"
+    "prohibited_found" -> "PROHIBITED ITEMS FOUND"
+    "retake_needed" -> "RETAKE THE PHOTO"
     else -> "STATUS: ${s.uppercase()}"
 }
 
