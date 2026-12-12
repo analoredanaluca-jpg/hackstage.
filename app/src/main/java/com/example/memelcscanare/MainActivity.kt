@@ -40,8 +40,17 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        nfcController.resume()
         val server = settings.getString("server", null) ?: com.example.scannermemelc.DEFAULT_SERVER
         if (viewModel.uiState.value.apiBaseUrl != server) viewModel.updateApiBaseUrl(server)
+    }
+
+    override fun onPause() {
+        nfcController.release()
+        if (viewModel.uiState.value.state == CheckInState.BRACELET_WRITE) {
+            viewModel.onNfcWriteError("Session paused. Inspect the band before trying again.")
+        }
+        super.onPause()
     }
 
     private val viewModel: CheckInViewModel by viewModels()
@@ -111,7 +120,7 @@ class MainActivity : ComponentActivity() {
                 }
                 val focused = androidx.compose.ui.platform.LocalWindowInfo.current.isWindowFocused
                 LaunchedEffect(
-                    focused, attempt,
+                    focused, attempt, uiState.errorMessage,
                     uiState.state, uiState.mrzData, uiState.validateResult,
                     uiState.guardianOverride, uiState.apiBaseUrl, uiState.scannedQuery,
                     nfcRetryTrigger
@@ -140,7 +149,7 @@ class MainActivity : ComponentActivity() {
                                         }
                                     )
                                 } else {
-                                    nfcController.disableReaderMode()
+                                    nfcController.standby()
                                 }
                             }
 
@@ -148,13 +157,9 @@ class MainActivity : ComponentActivity() {
                                 val ticket = uiState.validateResult?.ticket
                                 val passId = ticket?.passId?.ifBlank { uiState.scannedQuery }
                                     ?: uiState.scannedQuery
-                                val ageCode = ticket?.ageCode ?: "A"
-                                val tier = ticket?.tier ?: "GA"
                                 nfcController.enableWristbandWriterMode(
                                     baseUrl = uiState.apiBaseUrl,
                                     passId = passId,
-                                    ageCode = ageCode,
-                                    tier = tier,
                                     guardianOverride = uiState.guardianOverride,
                                     onBoundAndWritten = { bindResult ->
                                         viewModel.onWristbandBoundAndWritten(bindResult)
@@ -166,12 +171,14 @@ class MainActivity : ComponentActivity() {
                             }
 
                             else -> {
-                                nfcController.disableReaderMode()
+                                nfcController.standby()
                             }
                         }
                     }
 
-                    if (!focused || attempt == ChipAttempt.PAUSED || (uiState.state != CheckInState.ID_CHIP_READ &&
+                    if (!focused || attempt == ChipAttempt.PAUSED ||
+                        (uiState.state == CheckInState.BRACELET_WRITE && uiState.errorMessage != null) ||
+                        (uiState.state != CheckInState.ID_CHIP_READ &&
                             uiState.state != CheckInState.BRACELET_WRITE)
                     ) return@LaunchedEffect
 
@@ -188,7 +195,7 @@ class MainActivity : ComponentActivity() {
                             startReader()
                             awaitCancellation()
                         } finally {
-                            nfcController.disableReaderMode()
+                            nfcController.standby()
                         }
                     }
                 }
@@ -213,6 +220,10 @@ class MainActivity : ComponentActivity() {
                             if (com.example.scannermemelc.validServer(server)) {
                                 settings.edit().putString("server", server).apply()
                             }
+                        },
+                        onRepair = {
+                            viewModel.resetToIdle()
+                            startActivity(android.content.Intent(this, BandRepairActivity::class.java))
                         },
                         onOpenScanner = {
                             startActivity(android.content.Intent(this, com.example.scannermemelc.MainActivity::class.java))
@@ -245,6 +256,7 @@ class MainActivity : ComponentActivity() {
                         onRetryDbCheck = viewModel::retryDbCheck,
                         onCosignGuardian = viewModel::cosignGuardian,
                         onRetryNfc = {
+                            viewModel.retryBandWrite()
                             attempt = ChipAttempt.FIRST
                             nfcRetryTrigger++
                             ceiStatus = "Restarting NFC with the same MRZ…"

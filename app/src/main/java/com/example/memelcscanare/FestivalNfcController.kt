@@ -44,13 +44,34 @@ class FestivalNfcController(private val activity: ComponentActivity) {
     @Volatile private var readerSession = 0
     private val activeCard = AtomicReference<IsoDep?>()
 
-    fun disableReaderMode() {
+    private val quiet = NfcStandby(activity)
+    private var foreground = false
+    private var registered = false
+
+    fun resume() {
+        foreground = true
+        standby()
+    }
+
+    fun standby() {
+        disableReaderMode()
+        if (foreground) quiet.enter()
+    }
+
+    fun release() {
+        foreground = false
+        disableReaderMode()
+    }
+
+    private fun disableReaderMode() {
+        quiet.leave()
         readerSession++
         activeCard.getAndSet(null)?.let { card ->
             activity.lifecycleScope.launch(Dispatchers.IO) { runCatching { card.close() } }
         }
-        runCatching {
-            nfcAdapter?.disableReaderMode(activity)
+        if (registered) {
+            registered = false
+            runCatching { nfcAdapter?.disableReaderMode(activity) }
         }
     }
 
@@ -112,6 +133,7 @@ class FestivalNfcController(private val activity: ComponentActivity) {
                     }
                 }
             }, flags, options)
+            registered = true
             Log.d("FestivalNfc", "CEI reader mode requested")
             onStatus("Waiting for card. If already touching the phone, lift it and tap again.")
         } catch (e: RuntimeException) {
@@ -239,8 +261,6 @@ class FestivalNfcController(private val activity: ComponentActivity) {
     fun enableWristbandWriterMode(
         baseUrl: String,
         passId: String,
-        ageCode: String,
-        tier: String,
         guardianOverride: Boolean,
         onBoundAndWritten: (BindResult) -> Unit,
         onError: (String) -> Unit
@@ -253,37 +273,39 @@ class FestivalNfcController(private val activity: ComponentActivity) {
 
         disableReaderMode()
 
-        val flags = NfcAdapter.FLAG_READER_NFC_A or NfcAdapter.FLAG_READER_NFC_B
-
-        adapter.enableReaderMode(activity, { tag ->
-            bindAndWriteWristbandTag(
-                tag = tag,
-                baseUrl = baseUrl,
-                passId = passId,
-                ageCode = ageCode,
-                tier = tier,
-                guardianOverride = guardianOverride,
-                onBoundAndWritten = onBoundAndWritten,
-                onError = onError
-            )
-        }, flags, null)
+        val session = readerSession
+        val claimed = java.util.concurrent.atomic.AtomicBoolean()
+        val flags = NfcAdapter.FLAG_READER_NFC_A or NfcAdapter.FLAG_READER_NFC_B or
+            NfcAdapter.FLAG_READER_NO_PLATFORM_SOUNDS
+        try {
+            adapter.enableReaderMode(activity, { tag ->
+                if (session != readerSession || !claimed.compareAndSet(false, true)) return@enableReaderMode
+                bindAndWriteWristbandTag(
+                    tag, baseUrl, passId, guardianOverride, session,
+                    onBoundAndWritten = { if (session == readerSession) onBoundAndWritten(it) },
+                    onError = { if (session == readerSession) onError(it) }
+                )
+            }, flags, null)
+            registered = true
+        } catch (_: RuntimeException) {
+            onError("Cannot start the wristband writer. Check NFC settings.")
+        }
     }
 
     private fun bindAndWriteWristbandTag(
         tag: Tag,
         baseUrl: String,
         passId: String,
-        ageCode: String,
-        tier: String,
         guardianOverride: Boolean,
+        session: Int,
         onBoundAndWritten: (BindResult) -> Unit,
         onError: (String) -> Unit
     ) {
-        val uidHex = tag.id.joinToString("") { "%02X".format(it) }
+        val uidHex = tag.bandUid()
         val ndef = Ndef.get(tag)
         val formatable = if (ndef == null) NdefFormatable.get(tag) else null
 
-        if (ndef == null && formatable == null) {
+        if (uidHex.isBlank() || IsoDep.get(tag) != null || (ndef == null && formatable == null)) {
             postError(onError, "Tag ($uidHex) does not support NDEF (expected NTAG215).")
             return
         }
@@ -299,6 +321,7 @@ class FestivalNfcController(private val activity: ComponentActivity) {
                 formatable.connect()
             }
 
+            if (session != readerSession) return
             // Call POST /api/bind while tag is connected so we get the signed nfc_payload
             val bindResult = GateApiClient.bindWristbandBlocking(
                 baseUrl = baseUrl,
@@ -312,8 +335,13 @@ class FestivalNfcController(private val activity: ComponentActivity) {
                 return
             }
 
-            val payloadToWrite = bindResult.nfcPayload.ifBlank {
-                "$passId|$ageCode|$tier|$uidHex"
+            if (session != readerSession) return
+            val payloadToWrite = bindResult.nfcPayload
+            if (passId != bindResult.passId ||
+                !BandBinding(bindResult.wristbandUid, bindResult.passId, payloadToWrite).matches(uidHex)
+            ) {
+                postError(onError, "Unexpected binding response. Inspect the wristband before continuing.")
+                return
             }
             val ndefRecord = NdefRecord.createTextRecord("en", payloadToWrite)
             val ndefMessage = NdefMessage(arrayOf(ndefRecord))
@@ -324,6 +352,10 @@ class FestivalNfcController(private val activity: ComponentActivity) {
                     return
                 }
                 ndef.writeNdefMessage(ndefMessage)
+                if (ndef.ndefMessage != ndefMessage) {
+                    postError(onError, "Write could not be verified. Inspect the same band to repair it.")
+                    return
+                }
             } else {
                 formatable?.format(ndefMessage)
             }

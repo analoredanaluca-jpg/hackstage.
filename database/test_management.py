@@ -148,6 +148,26 @@ class ManagementTest(unittest.TestCase):
         self.assertEqual(band["pass_id"], ticket["pass_id"])
         self.assertFalse(c.post("/api/validate", json={"query":"DEMO-ID"}).json()["allowed"])
 
+    def test_repair_only_reissues_the_bound_payload(self):
+        body = {"pass_id": "PASS-0001", "wristband_uid": "04DEADBE"}
+        def repair():
+            return self.client.post("/api/band/repair", json={
+                "wristband_uid": "04deadbe", "pass_id": "PASS-0002", "tier": "VIP"})
+        self.assertEqual(repair().status_code, 404)
+        issued = self.client.post("/api/bind", json=body).json()
+        self.assertTrue(issued["ok"])
+        before = self.ticket()
+        self.assertEqual(repair().json(), issued)
+        self.assertEqual(repair().json(), issued)
+        self.assertEqual(self.ticket(), before)
+        with self.db.transaction() as conn:
+            conn.execute("UPDATE wristbands SET state='LOST' WHERE pass_id='PASS-0001'")
+        self.assertEqual(repair().status_code, 409)
+        with self.db.transaction() as conn:
+            conn.execute("UPDATE wristbands SET state='ACTIVE' WHERE pass_id='PASS-0001'")
+            conn.execute("UPDATE tickets SET status='REFUNDED' WHERE pass_id='PASS-0001'")
+        self.assertEqual(repair().status_code, 409)
+
     def test_gate_portrait(self):
         path = "/api/tickets/PASS-0001/photo"
         buf = BytesIO()

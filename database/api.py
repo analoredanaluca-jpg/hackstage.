@@ -48,6 +48,16 @@ def age_code_for_band(age_band: str) -> str:
     return "A" if age_band == "ADULT_18_PLUS" else "M"
 
 
+def signed_band(pass_id, age_band, tier, uid):
+    core = f"{pass_id}|{age_code_for_band(age_band)}|{tier}|{uid}"
+    return {"ok": True, "pass_id": pass_id, "wristband_uid": uid,
+            "nfc_payload": f"{core}|{sign_payload(core)}"}
+
+
+class RepairRequest(BaseModel):
+    wristband_uid: str
+
+
 class ValidateRequest(BaseModel):
     query: str
     scan_id: uuid.UUID | None = None
@@ -175,10 +185,26 @@ def bind_wristband(req: BindRequest):
             raise HTTPException(status_code=404, detail="Pass not found")
         bind_band(conn, t, req.wristband_uid, req.device_id, req.guardian_override)
 
-    age_code = age_code_for_band(t["age_band"])
-    core = f"{req.pass_id}|{age_code}|{t['tier']}|{req.wristband_uid}"
-    nfc_payload = f"{core}|{sign_payload(core)}"
-    return {"ok": True, "pass_id": req.pass_id, "wristband_uid": req.wristband_uid, "nfc_payload": nfc_payload}
+    return signed_band(req.pass_id, t["age_band"], t["tier"], req.wristband_uid)
+
+
+@app.post("/api/band/repair")
+def repair_band(req: RepairRequest):
+    # Read only. Never accept a replacement pass, tier, or age from the scanner.
+    conn = get_connection()
+    try:
+        row = conn.execute("""
+            SELECT w.wristband_uid, w.state, t.pass_id, t.tier, t.age_band, t.status
+            FROM wristbands w JOIN tickets t ON t.pass_id = w.pass_id
+            WHERE UPPER(w.wristband_uid) = ?
+        """, (req.wristband_uid.strip().upper(),)).fetchone()
+    finally:
+        conn.close()
+    if not row:
+        raise HTTPException(404, "No binding found for this wristband.")
+    if row["state"] != "ACTIVE" or row["status"] != "CHECKED_IN":
+        raise HTTPException(409, f"Band {row['state']}, ticket {row['status']}. Check the dashboard.")
+    return signed_band(row["pass_id"], row["age_band"], row["tier"], row["wristband_uid"])
 
 
 @app.get("/api/band/{wristband_uid}")

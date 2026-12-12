@@ -46,6 +46,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.painter.BitmapPainter
 import com.example.memelcscanare.loadPhotos
+import com.example.memelcscanare.NfcStandby
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.layout.ContentScale
@@ -72,6 +73,7 @@ private val sampleTicket = TicketHolder("Mihail Eminovici", "PASS-0001", "Standa
 data class TicketHolder(val name: String, val passId: String, val ticketType: String)
 
 enum class ScanStatus(val description: Int, val tint: Color) {
+    Paused(R.string.nfc_paused, ScannerColors.onSurfaceVariant),
     Waiting(R.string.nfc_waiting, ScannerColors.onSurfaceVariant),
     Success(R.string.nfc_success, ScanGreen),
     Loading(R.string.loading, ScannerColors.primary),
@@ -238,6 +240,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun resetTicket() {
+        pauseScanning()
         timer.removeCallbacks(clearTicket)
         currentLookup?.cancel()
         currentLookup = null
@@ -281,76 +284,115 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private val quiet by lazy { NfcStandby(this) }
+    private var firstOpen = true
+    private val pauseAfterWait = Runnable {
+        pauseScanning()
+        if (brandOpen) {
+            brandBit = null
+            brandResult = "Timed out. Enable writing to try again."
+        } else status.value = ScanStatus.Paused
+    }
+
+    private fun pauseScanning() {
+        timer.removeCallbacks(pauseAfterWait)
+        if (reader != null) {
+            reader = null
+            runCatching { adapter?.disableReaderMode(this) }
+        }
+        quiet.enter()
+    }
+
     override fun onResume() {
         super.onResume()
-        val nfc = adapter
         idleStatus = when {
-            nfc == null -> ScanStatus.Unavailable
-            !nfc.isEnabled -> ScanStatus.Disabled
-            else -> ScanStatus.Waiting
+            adapter == null -> ScanStatus.Unavailable
+            adapter?.isEnabled != true -> ScanStatus.Disabled
+            else -> ScanStatus.Paused
         }
         status.value = idleStatus
-        if (nfc == null || status.value != ScanStatus.Waiting) return
-
         scanTone = try {
             ToneGenerator(AudioManager.STREAM_MUSIC, 100)
         } catch (_: RuntimeException) {
-            // Keep the system NFC sound if audio initialization fails.
             null
         }
+        quiet.enter()
+        if (firstOpen) {
+            firstOpen = false
+            armReader()
+        }
+    }
+
+    private fun armReader(bit: Int? = null) {
+        resetTicket()
+        val nfc = adapter
+        if (nfc == null || !nfc.isEnabled) {
+            if (brandOpen) {
+                brandBit = null
+                brandResult = "NFC unavailable. Check device settings."
+            }
+            return
+        }
+        quiet.leave()
+        if (bit == null) status.value = ScanStatus.Waiting
         val callback = object : NfcAdapter.ReaderCallback {
             override fun onTagDiscovered(tag: Tag) {
                 runOnUiThread {
                     if (reader !== this || writing) return@runOnUiThread
-                    if (brandOpen) {
-                        val bit = brandBit ?: return@runOnUiThread
+                    timer.removeCallbacks(pauseAfterWait)
+                    if (bit != null) {
+                        if (!brandOpen || brandBit != bit) return@runOnUiThread
+                        val owner = this
                         writing = true
                         brandResult = "Hold steady…"
                         lifecycleScope.launch {
                             try {
-                                brandResult = withContext(Dispatchers.IO) {
+                                val result = withContext(Dispatchers.IO) {
                                     try {
                                         stamp(tag, bit)
                                     } catch (e: Exception) {
                                         "Failed: ${e.message ?: "Tap again"}"
                                     }
                                 }
+                                if (reader === owner) {
+                                    brandResult = result
+                                    brandBit = null
+                                    pauseScanning()
+                                }
                             } finally {
                                 writing = false
                             }
                         }
-                    } else scan(tag)
-                }
-            }
-
-            private fun scan(tag: Tag) {
-                val result = try {
-                    readTag(tag)
-                } catch (_: SecurityException) {
-                    Lookup()
-                }
-                runOnUiThread {
-                    if (reader !== this) return@runOnUiThread
-                    lookup(result)
-                    scanTone?.startTone(ToneGenerator.TONE_PROP_NACK)
-                    vibrateOnScan()
+                    } else {
+                        if (!hasWindowFocus() || brandOpen) {
+                            resetTicket()
+                            return@runOnUiThread
+                        }
+                        val input = try { readTag(tag) } catch (_: SecurityException) { Lookup() }
+                        lookup(input)
+                        scanTone?.startTone(ToneGenerator.TONE_PROP_NACK)
+                        vibrateOnScan()
+                    }
                 }
             }
         }
         reader = callback
-        val flags = if (scanTone == null) readerFlags else
-            readerFlags or NfcAdapter.FLAG_READER_NO_PLATFORM_SOUNDS
-        nfc.enableReaderMode(this, callback, flags, null)
+        try {
+            nfc.enableReaderMode(this, callback, readerFlags or NfcAdapter.FLAG_READER_NO_PLATFORM_SOUNDS, null)
+            timer.postDelayed(pauseAfterWait, 30_000L)
+        } catch (_: RuntimeException) {
+            pauseScanning()
+            status.value = ScanStatus.Disabled
+            brandBit = null
+            brandResult = "Could not start NFC."
+        }
     }
 
     override fun onPause() {
-        if (reader != null) {
-            reader = null
-            adapter?.disableReaderMode(this)
-        }
         brandOpen = false
         brandBit = null
         resetTicket()
+        quiet.leave()
         scanTone?.release()
         scanTone = null
         super.onPause()
@@ -374,30 +416,34 @@ class MainActivity : ComponentActivity() {
                 if (brandOpen) {
                     var input by remember { mutableStateOf("") }
                     val bit = input.toIntOrNull()?.takeIf { it in 0..62 }
-                    val close = { if (!writing) { brandOpen = false; brandBit = null } }
+                    val close = { if (!writing) { pauseScanning(); brandOpen = false; brandBit = null } }
                     androidx.compose.material3.AlertDialog(
                         onDismissRequest = close,
                         title = { Text(brandBit?.let { "Writing brand #$it" } ?: "Brand scans") },
                         text = {
                             if (brandBit == null) {
-                                androidx.compose.material3.OutlinedTextField(
-                                    value = input,
-                                    onValueChange = { input = it.filter(Char::isDigit).take(2) },
-                                    label = { Text("Sponsor bit (0–62)") }
-                                )
+                                Column {
+                                    if (brandResult.isNotBlank()) Text(brandResult, modifier = Modifier.padding(bottom = 12.dp))
+                                    androidx.compose.material3.OutlinedTextField(
+                                        value = input,
+                                        onValueChange = { input = it.filter(Char::isDigit).take(2) },
+                                        label = { Text("Sponsor bit (0–62)") }
+                                    )
+                                }
                             } else Text("$brandResult\nTap a band to add this visit.")
                         },
                         confirmButton = {
                             if (brandBit == null) Button(enabled = bit != null, onClick = {
                                 brandBit = bit
                                 brandResult = "Ready"
+                                armReader(bit)
                             }) { Text("Enable writing") }
                         },
                         dismissButton = { Button(enabled = !writing, onClick = close) { Text("Close") } }
                     )
                 }
                 TicketScreen(
-                    onBrand = { resetTicket(); brandOpen = true },
+                    onBrand = { resetTicket(); brandResult = ""; brandOpen = true },
                     holder = ticket.value,
                     photo = photo,
                     photoStatus = photoStatus,
@@ -427,7 +473,8 @@ class MainActivity : ComponentActivity() {
                     },
                     onQuery = { lookup(Lookup(query = it)) },
                     status = scan,
-                    onNextTicket = ::resetTicket
+                    onPauseScanner = ::resetTicket,
+                    onNextTicket = { armReader() }
                 )
             }
         }
@@ -438,6 +485,7 @@ class MainActivity : ComponentActivity() {
 fun TicketScreen(
     holder: TicketHolder?,
     onNextTicket: () -> Unit,
+    onPauseScanner: () -> Unit = {},
     syncLabel: String = "",
     syncFailed: Boolean = false,
     cachePaused: Boolean = false,
@@ -526,18 +574,23 @@ fun TicketScreen(
                 }
             }
             SettingsButton(Modifier.align(Alignment.TopEnd).padding(top = 8.dp)) {
+                onPauseScanner()
                 dialog = ScannerDialog.Settings
             }
         }
         Button(onClick = onBrand) { Text("Brand scans") }
-        ManualButton { dialog = ScannerDialog.Manual }
+        ManualButton { onPauseScanner(); dialog = ScannerDialog.Manual }
         Button(
-            onClick = onNextTicket,
+            onClick = if (status == ScanStatus.Waiting) onPauseScanner else onNextTicket,
             shape = RoundedCornerShape(16.dp),
             modifier = Modifier.widthIn(max = 440.dp).fillMaxWidth().padding(vertical = 16.dp)
                 .heightIn(min = 54.dp)
         ) {
-            Text(stringResource(R.string.next_ticket), fontSize = 17.sp)
+            Text(stringResource(when (status) {
+                ScanStatus.Waiting -> R.string.pause_scanner
+                ScanStatus.Paused -> R.string.start_scanner
+                else -> R.string.next_ticket
+            }), fontSize = 17.sp)
         }
     }
 }

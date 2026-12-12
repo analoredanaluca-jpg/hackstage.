@@ -3,7 +3,10 @@
     <string name="scan_ticket">Scanare brățară</string>
     <string name="holder_name">Nume</string>
     <string name="pass_id">ID</string>
-    <string name="nfc_waiting">În așteptarea unui tag NFC</string>
+    <string name="nfc_waiting">Apropie o singură brățară</string>
+    <string name="nfc_paused">Scanarea NFC este oprită</string>
+    <string name="pause_scanner">Pauză NFC</string>
+    <string name="start_scanner">Scanează brățara</string>
     <string name="nfc_success">Bilet valid pentru asociere</string>
     <string name="nfc_failure">E101 · Citire NFC eșuată</string>
     <string name="nfc_disabled">E102 · Activați NFC din setări</string>

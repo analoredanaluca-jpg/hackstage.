@@ -11,6 +11,16 @@ Open the repository root in Android Studio. Check-in is the home screen. Choose 
 
 From this directory on Windows, run ` .\gradlew.bat assembleDebug testDebugUnitTest`. On macOS or Linux, run `./gradlew assembleDebug testDebugUnitTest`.
 
+## NFC standby and wristband repair
+
+The gate ignores NFC on its home screen, in settings, during manual entry and while displaying a scan result. Opening the wristband scanner enables one scan for 30 seconds. Tap **Pauză NFC** to stop early. Lift the band and tap **Bilet următor** or **Scanează brățara** to arm it again. Each brand stamp also needs explicit confirmation.
+
+1. Choose **Repair wristband** and **Inspect**. Hold one band still. Inspection reports the UID, NDEF support, capacity and ticket structure where available. It does not check the guest in or increment the scan count.
+2. Verify the pass shown against the dashboard. Lift the band, select **Confirm repair** and tap the same band again. The app checks the binding and original records again, restores the signed ticket and preserves additional records.
+3. Wait for verification. After formatting, inspect again to verify the new ticket. If a band is read-only, too small or physically damaged, take it to the desk for replacement. Resolve conflicting or inactive bindings in the dashboard.
+
+Deploy the updated API and HTTPS gateway together. Without the repair endpoint, local diagnostics remain available and writes are blocked.
+
 ## Read an electronic ID
 
 1. Choose **Scan ID** or scan a ticket QR during registration. Frame the printed MRZ lines in the camera. The app checks the document number, birth date and expiry date against their check digits on the phone. **Quick Test MRZ** uses fictitious data and cannot unlock a real card.

@@ -379,6 +379,10 @@ class CheckInViewModel : ViewModel() {
         }
     }
 
+    fun retryBandWrite() {
+        _uiState.update { if (it.state == CheckInState.BRACELET_WRITE) it.copy(errorMessage = null) else it }
+    }
+
     fun onNfcWriteError(error: String) {
         _uiState.update { it.copy(errorMessage = error) }
     }

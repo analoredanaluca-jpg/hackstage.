@@ -1,0 +1,187 @@
+package com.example.memelcscanare
+
+import android.nfc.FormatException
+import android.nfc.NfcAdapter
+import android.nfc.Tag
+import android.nfc.tech.Ndef
+import android.nfc.tech.NdefFormatable
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Build
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.lifecycleScope
+import com.example.scannermemelc.DEFAULT_SERVER
+import com.example.scannermemelc.ui.theme.ScanGreen
+import com.example.scannermemelc.ui.theme.ScannerMemelcTheme
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+class BandRepairActivity : ComponentActivity() {
+    private val adapter by lazy { NfcAdapter.getDefaultAdapter(this) }
+    private val standby by lazy { NfcStandby(this) }
+    private val server by lazy { getSharedPreferences("scanner", MODE_PRIVATE).getString("server", null) ?: DEFAULT_SERVER }
+    private var report by mutableStateOf<BandReport?>(null)
+    private var details by mutableStateOf("")
+    private var waiting by mutableStateOf(false)
+    private var busy by mutableStateOf(false)
+    private var timeout: Job? = null
+    @Volatile private var session = 0
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge(SystemBarStyle.dark(0), SystemBarStyle.dark(0))
+        setContent {
+            ScannerMemelcTheme {
+                Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                    Column(Modifier.safeDrawingPadding().verticalScroll(rememberScrollState()).padding(20.dp),
+                        verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Icon(Icons.Default.Build, null, tint = MaterialTheme.colorScheme.primary)
+                            Text("Repair wristband", style = MaterialTheme.typography.headlineSmall)
+                        }
+                        Text("Check a damaged or older festival band. Inspection leaves the card and scan count unchanged.")
+                        val result = report
+                        val plan = result?.plan
+                        Card(shape = RoundedCornerShape(20.dp),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                            Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                if (details.isNotBlank()) Text(details, style = MaterialTheme.typography.bodyMedium)
+                                if (busy || waiting) LinearProgressIndicator(Modifier.fillMaxWidth())
+                                Text(when {
+                                    busy -> "Keep the band still against the phone…"
+                                    waiting && plan != null -> "Tap the same band again and hold it still to repair."
+                                    waiting -> "Tap one wristband to inspect it."
+                                    result != null -> result.detail
+                                    else -> "NFC paused. Choose Inspect to start."
+                                }, color = if (result?.verified == true) ScanGreen else MaterialTheme.colorScheme.onSurface)
+                                if (plan != null && !waiting && !busy) {
+                                    Text("Pass ${plan.binding.passId} · ${plan.replacement.byteArrayLength} bytes")
+                                    Text("Lift the band first. Confirm only if this is the correct pass.")
+                                }
+                            }
+                        }
+                        if (!waiting && !busy) {
+                            if (plan != null) {
+                                Button(onClick = { arm(plan) }, modifier = Modifier.fillMaxWidth().height(54.dp)) {
+                                    Text("Confirm repair")
+                                }
+                            }
+                            OutlinedButton(onClick = { arm(null) }, modifier = Modifier.fillMaxWidth()) {
+                                Text(if (result == null) "Inspect" else "Inspect again")
+                            }
+                        }
+                        TextButton(onClick = { finish() }, modifier = Modifier.fillMaxWidth(), enabled = !busy) {
+                            Text(if (waiting) "Cancel" else "Back to check-in")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        standby.enter()
+    }
+
+    private fun stopReader() {
+        session++
+        timeout?.cancel()
+        if (waiting || busy) runCatching { adapter?.disableReaderMode(this) }
+        waiting = false
+        busy = false
+    }
+
+    override fun onPause() {
+        if (waiting || busy || report?.plan != null) report = BandReport("Session paused. Inspect the band again.")
+        stopReader()
+        standby.leave()
+        super.onPause()
+    }
+
+    private fun arm(approved: RepairPlan?) {
+        if (waiting || busy) return
+        if (approved == null) {
+            report = null
+            details = ""
+        }
+        val nfc = adapter
+        if (nfc == null || !nfc.isEnabled) {
+            report = BandReport("NFC unavailable. Enable NFC on a compatible phone and try again.")
+            return
+        }
+        val token = ++session
+        standby.leave()
+        waiting = true
+        try {
+            nfc.enableReaderMode(this, { tag ->
+                runOnUiThread {
+                    if (token == session && waiting && hasWindowFocus()) process(tag, approved, token)
+                }
+            }, NfcAdapter.FLAG_READER_NFC_A or NfcAdapter.FLAG_READER_NFC_B or
+                NfcAdapter.FLAG_READER_NO_PLATFORM_SOUNDS, null)
+            timeout = lifecycleScope.launch {
+                delay(30_000)
+                if (token == session && waiting) {
+                    stopReader()
+                    standby.enter()
+                    report = BandReport("No card detected. Check the antenna position or try another band.")
+                }
+            }
+        } catch (_: RuntimeException) {
+            stopReader()
+            standby.enter()
+            report = BandReport("Cannot start NFC. Check device settings and try again.")
+        }
+    }
+
+    private fun process(tag: Tag, approved: RepairPlan?, token: Int) {
+        timeout?.cancel()
+        waiting = false
+        busy = true
+        val ndef = Ndef.get(tag)
+        val uid = tag.bandUid()
+        details = "UID ${uid.ifEmpty { "unavailable" }}\n" + when {
+            ndef != null -> {
+                val access = if (ndef.isWritable) "Writable" else "Read-only"
+                val status = localBandStatus(uid, ndef.cachedNdefMessage)
+                "${ndef.type} · ${ndef.maxSize} bytes · $access\n$status"
+            }
+            NdefFormatable.get(tag) != null -> "Unformatted · Can be formatted"
+            else -> "No NDEF support detected"
+        }
+        lifecycleScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                try {
+                    serviceBand(tag, server, approved) { session == token }
+                } catch (e: BandProblem) {
+                    BandReport(e.message.orEmpty())
+                } catch (_: FormatException) {
+                    BandReport("Damaged NDEF data. Cannot safely preserve the records. Replace the band.")
+                } catch (_: Exception) {
+                    BandReport("Could not verify the card. Lift it, inspect again and hold it still. Replace it if this repeats.")
+                }
+            }
+            if (session == token) {
+                stopReader()
+                standby.enter()
+                report = result
+            }
+        }
+    }
+}

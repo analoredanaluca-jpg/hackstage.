@@ -16,6 +16,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Badge
+import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Nfc
 import androidx.compose.material.icons.filled.QrCodeScanner
@@ -67,6 +68,7 @@ fun CheckInScreen(
     onTicketQrScanned: (String) -> Unit,
     onPhotoMatch: () -> Unit,
     onOpenScanner: () -> Unit,
+    onRepair: () -> Unit,
     onRegisterFormChange: (ceiRef: String, fullName: String, dob: String, tier: String, guardianVerified: Boolean) -> Unit,
     onSubmitRegisterTicket: () -> Unit,
     onManualInputChange: (String) -> Unit,
@@ -152,6 +154,7 @@ fun CheckInScreen(
                 onStartManualLookup = onStartManualLookup,
                 onStartRegisterTicket = onStartRegisterTicket,
                 onOpenScanner = onOpenScanner,
+                onRepair = onRepair,
                 onStartDocumentCheck = onStartDocumentCheck
             )
 
@@ -254,6 +257,8 @@ fun CheckInScreen(
 
             CheckInState.BRACELET_WRITE -> {
                 NfcWriteBandContent(
+                    onRepair = onRepair,
+                    onRetry = onRetryNfc,
                     validateResult = uiState.validateResult,
                     guardianOverride = uiState.guardianOverride,
                     errorMessage = uiState.errorMessage,
@@ -273,6 +278,7 @@ fun CheckInScreen(
 
 @Composable
 private fun IdleContent(
+    onRepair: () -> Unit,
     onStartIdMrzScan: () -> Unit,
     onStartManualLookup: () -> Unit,
     onStartRegisterTicket: () -> Unit,
@@ -309,6 +315,8 @@ private fun IdleContent(
             GateAction(Icons.Default.QrCodeScanner, "Register a guest", "Scan a new ticket QR code", onStartRegisterTicket)
             HorizontalDivider(Modifier.padding(horizontal = 18.dp), color = colors.surfaceVariant)
             GateAction(Icons.Default.Search, "Ticket lookup", "Find a pass by code or ID", onStartManualLookup)
+            HorizontalDivider(Modifier.padding(horizontal = 18.dp), color = colors.surfaceVariant)
+            GateAction(Icons.Default.Build, "Repair wristband", "Inspect or restore an NFC ticket", onRepair)
         }
         OutlinedButton(onClick = onStartDocumentCheck, shape = RoundedCornerShape(16.dp),
             modifier = Modifier.fillMaxWidth().height(52.dp)) {
@@ -601,6 +609,8 @@ private fun ValidateContent(
 
 @Composable
 private fun NfcWriteBandContent(
+    onRepair: () -> Unit,
+    onRetry: () -> Unit,
     validateResult: ValidateResult?,
     guardianOverride: Boolean,
     errorMessage: String?,
@@ -625,7 +635,7 @@ private fun NfcWriteBandContent(
                 Icon(Icons.Default.Nfc, contentDescription = null)
                 Spacer(modifier = Modifier.size(8.dp))
                 Text(
-                    text = "Tap NTAG215 Wristband to Bind & Write",
+                    text = if (errorMessage == null) "Tap NTAG215 Wristband to Bind & Write" else "Writing paused",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold
                 )
@@ -652,6 +662,8 @@ private fun NfcWriteBandContent(
                     color = MaterialTheme.colorScheme.error,
                     style = MaterialTheme.typography.bodySmall
                 )
+                Button(onClick = onRepair, modifier = Modifier.fillMaxWidth()) { Text("Inspect or repair wristband") }
+                OutlinedButton(onClick = onRetry, modifier = Modifier.fillMaxWidth()) { Text("Retry binding") }
             }
             OutlinedButton(onClick = onCancel, modifier = Modifier.fillMaxWidth()) {
                 Text("Cancel")

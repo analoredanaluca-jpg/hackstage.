@@ -30,6 +30,12 @@ The health check should return `{"ok":true}`. Open `http://127.0.0.1:8000/docs` 
 
 The saved address in Android SharedPreferences (file `scanner`, key `server`) takes precedence over `DEFAULT_SERVER`. Changing the code default does not replace a saved address.
 
+## Wristband repair
+
+`POST /api/band/repair` accepts `{"wristband_uid":"04A1B2C3D4"}`. It returns the signed payload in the same format as a successful bind. It only uses the current active binding for a checked-in ticket. Unknown UIDs return 404. Inactive bands and ineligible tickets return 409. This route never binds a band or counts a scan.
+
+The gateway forwards this request to the same API process that signs initial bindings. Keep the signing secret stable across restarts. Limit gateway access to trusted gate devices. Test repairs with synthetic tickets and spare writable bands.
+
 ## Compressed device storage
 
 [TicketCache.kt](app/src/main/java/com/example/scannermemelc/TicketCache.kt) indexes the full `GET /api/tickets` response by pass ID, ticket code, CEI reference and physical wristband UID. The app stores lookup keys, display fields and decisions in a compressed ZIP file under the private Android no-backup directory. Each lookup reads the compressed bucket for the requested key. A temporary file replaces the previous snapshot only after a complete refresh. The snapshot survives app restarts and is ignored if the configured server differs from the one in the file. Compression does not provide encryption.
