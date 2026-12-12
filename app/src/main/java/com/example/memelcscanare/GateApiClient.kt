@@ -4,11 +4,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.BufferedReader
-import java.io.InputStreamReader
-import java.io.OutputStreamWriter
-import java.net.HttpURLConnection
-import java.net.URL
 
 data class HealthCheckResult(
     val ok: Boolean,
@@ -31,35 +26,13 @@ object GateApiClient {
     suspend fun checkHealth(baseUrl: String): HealthCheckResult = withContext(Dispatchers.IO) {
         val cleanUrl = normalizeBaseUrl(baseUrl)
         val urlString = "$cleanUrl/health"
-        var connection: HttpURLConnection? = null
         try {
-            connection = (URL(urlString).openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                connectTimeout = 3500
-                readTimeout = 3500
-                setRequestProperty("Accept", "application/json")
-            }
-            val code = connection.responseCode
-            val stream = if (code in 200..299) connection.inputStream else connection.errorStream
-            val body = stream?.let {
-                BufferedReader(InputStreamReader(it, Charsets.UTF_8)).use { reader -> reader.readText() }
-            }.orEmpty()
-            if (code !in 200..299) {
-                return@withContext HealthCheckResult(false, "HTTP $code from $urlString")
-            }
-            val ok = runCatching { JSONObject(body).optBoolean("ok", false) }.getOrDefault(false)
-            if (ok) {
-                HealthCheckResult(true, "Connected to $cleanUrl")
-            } else {
-                HealthCheckResult(false, "Unexpected /health response: $body")
+            gateJson(urlString, timeoutMs = 3500).use { response ->
+                val ok = response.isSuccessful && JSONObject(response.body!!.string()).optBoolean("ok")
+                HealthCheckResult(ok, if (ok) "Connected to $cleanUrl" else "Health check failed (HTTP ${response.code})")
             }
         } catch (e: Exception) {
-            HealthCheckResult(
-                ok = false,
-                detail = "${e.javaClass.simpleName}: ${e.localizedMessage ?: "Connection failed"} ($urlString)"
-            )
-        } finally {
-            connection?.disconnect()
+            HealthCheckResult(false, e.localizedMessage ?: "Connection failed")
         }
     }
 
@@ -77,13 +50,38 @@ object GateApiClient {
         }
     }
 
+    fun hasPortrait(baseUrl: String, documentNumber: String): Boolean {
+        val response = postJson(
+            "${normalizeBaseUrl(baseUrl)}/api/tickets/portrait-status",
+            JSONObject().put("cei_ref", documentNumber), 1200
+        )
+        if (!response.optBoolean("_http_error")) return response.optBoolean("has_thumbnail")
+        // Older LAN gateways expose the flag only on the read-only ticket snapshot.
+        if (response.optInt("_http_status") !in listOf(403, 404, 405)) return false
+        val snapshot = getRaw("${normalizeBaseUrl(baseUrl)}/api/tickets", 2200) ?: return false
+        return runCatching { snapshotHasPortrait(JSONArray(snapshot), documentNumber) }.getOrDefault(false)
+    }
+
+    internal fun snapshotHasPortrait(tickets: JSONArray, documentNumber: String): Boolean {
+        if (documentNumber.isBlank()) return false
+        for (i in 0 until tickets.length()) {
+            val row = tickets.getJSONObject(i)
+            if (!row.isNull("cei_ref") && documentNumber.equals(row.optString("cei_ref"), true)) {
+                return row.optInt("has_thumbnail") == 1 || row.optBoolean("has_thumbnail")
+            }
+        }
+        return false
+    }
+
     suspend fun validate(
         baseUrl: String,
-        query: String
+        query: String,
+        scanId: String = java.util.UUID.randomUUID().toString()
     ): ValidateResult = withContext(Dispatchers.IO) {
         val cleanUrl = normalizeBaseUrl(baseUrl)
         val payload = JSONObject().apply {
             put("query", query)
+            put("scan_id", scanId)
         }
 
         val response = postJson("$cleanUrl/api/validate", payload)
@@ -212,73 +210,29 @@ object GateApiClient {
         tier = obj.optString("tier", "GA"),
         status = obj.optString("status", ""),
         guardianVerified = obj.optInt("guardian_verified", 0),
+        scansToday = obj.optInt("scans_today", -1).takeIf { it >= 0 },
         photoUrl = obj.optString("photo_url").takeIf { it.isNotBlank() && it != "null" },
         wristbandUid = obj.optString("wristband_uid", "").takeIf { it.isNotBlank() && it != "null" }
     )
 
-    private fun getJson(urlString: String): JSONObject? {
-        val raw = getRaw(urlString) ?: return null
-        return runCatching { JSONObject(raw) }.getOrNull()
+    private fun getRaw(urlString: String, timeoutMs: Int = 3500): String? = try {
+        gateJson(urlString, timeoutMs = timeoutMs).use { if (it.isSuccessful) it.body?.string() else null }
+    } catch (_: Exception) {
+        null
     }
 
-    private fun getRaw(urlString: String, timeoutMs: Int = 3500): String? {
-        var connection: HttpURLConnection? = null
-        return try {
-            connection = (URL(urlString).openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                connectTimeout = timeoutMs
-                readTimeout = timeoutMs
-                setRequestProperty("Accept", "application/json")
-            }
-            if (connection.responseCode !in 200..299) return null
-            BufferedReader(InputStreamReader(connection.inputStream, Charsets.UTF_8)).use { it.readText() }
-        } catch (_: Exception) {
-            null
-        } finally {
-            connection?.disconnect()
-        }
-    }
-
-    private fun postJson(urlString: String, body: JSONObject, timeoutMs: Int = 5000): JSONObject {
-        var connection: HttpURLConnection? = null
-        return try {
-            val url = URL(urlString)
-            connection = (url.openConnection() as HttpURLConnection).apply {
-                requestMethod = "POST"
-                connectTimeout = timeoutMs
-                readTimeout = timeoutMs
-                doOutput = true
-                setRequestProperty("Content-Type", "application/json")
-                setRequestProperty("Accept", "application/json")
-            }
-
-            OutputStreamWriter(connection.outputStream, Charsets.UTF_8).use { writer ->
-                writer.write(body.toString())
-                writer.flush()
-            }
-
-            val code = connection.responseCode
-            val stream = if (code in 200..299) connection.inputStream else connection.errorStream
-            val text = stream?.let {
-                BufferedReader(InputStreamReader(it, Charsets.UTF_8)).use { reader -> reader.readText() }
-            }.orEmpty()
-
+    private fun postJson(urlString: String, body: JSONObject, timeoutMs: Int = 5000): JSONObject = try {
+        gateJson(urlString, body, timeoutMs).use { response ->
+            val text = response.body?.string().orEmpty()
             val json = runCatching { JSONObject(text) }.getOrElse { JSONObject() }
-            if (code !in 200..299) {
-                json.put("_http_status", code)
+            if (!response.isSuccessful) {
+                json.put("_http_status", response.code)
                 json.put("_http_error", true)
-                if (!json.has("detail") && !json.has("message")) {
-                    json.put("message", "HTTP $code: ${text.ifBlank { connection.responseMessage }}")
-                }
+                if (!json.has("detail") && !json.has("message")) json.put("message", "HTTP ${response.code}")
             }
             json
-        } catch (e: Exception) {
-            JSONObject().apply {
-                put("_http_error", true)
-                put("message", e.localizedMessage ?: "Network error")
-            }
-        } finally {
-            connection?.disconnect()
         }
+    } catch (e: Exception) {
+        JSONObject().put("_http_error", true).put("message", e.localizedMessage ?: "Network error")
     }
 }

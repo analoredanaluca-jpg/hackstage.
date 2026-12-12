@@ -25,7 +25,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.core.content.ContextCompat
-import com.example.memelcscanare.ui.theme.MemelcScanareTheme
+import com.example.scannermemelc.ui.theme.ScannerMemelcTheme
+import androidx.activity.SystemBarStyle
 
 internal enum class ChipAttempt {
     FIRST, RECONNECT, PAUSED;
@@ -53,10 +54,10 @@ class MainActivity : ComponentActivity() {
             settings.edit().putString("server", gateUrl).putString("configuredGate", gateUrl).apply()
         }
         nfcController = FestivalNfcController(this)
-        enableEdgeToEdge()
+        enableEdgeToEdge(statusBarStyle = SystemBarStyle.dark(0), navigationBarStyle = SystemBarStyle.dark(0))
 
         setContent {
-            MemelcScanareTheme {
+            ScannerMemelcTheme {
                 val uiState by viewModel.uiState.collectAsState()
                 var hasCameraPermission by remember {
                     mutableStateOf(
@@ -121,6 +122,7 @@ class MainActivity : ComponentActivity() {
                                 val mrz = uiState.mrzData
                                 if (mrz != null) {
                                     nfcController.enableCeiReaderMode(
+                                        server = uiState.apiBaseUrl,
                                         mrzData = mrz,
                                         onStatus = { status -> ceiStatus = status },
                                         onSuccess = { ceiResult -> viewModel.onCeiNfcSuccess(ceiResult) },

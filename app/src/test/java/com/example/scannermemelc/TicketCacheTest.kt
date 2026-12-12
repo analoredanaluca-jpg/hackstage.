@@ -17,6 +17,7 @@ class TicketCacheTest {
     @Volatile private var rows = "[$ticket]"
     @Volatile private var reply = 404
     private val calls = CopyOnWriteArrayList<String>()
+    private val scans = CopyOnWriteArrayList<org.json.JSONObject>()
     private val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
     private val cacheFile = java.io.File.createTempFile("test-tickets", ".zip")
     private val api = FestivalApi("http://127.0.0.1:${server.address.port}", cacheFile)
@@ -31,13 +32,18 @@ class TicketCacheTest {
         server.createContext("/") { exchange ->
             val route = exchange.requestURI.path
             calls.add(route)
-            exchange.requestBody.use { it.readBytes() }
+            val payload = exchange.requestBody.use { it.readBytes() }
+            if (route == "/api/validate") scans.add(org.json.JSONObject(payload.decodeToString()))
             val list = route == "/api/tickets"
             if (list && holdList) {
                 listStarted.countDown()
                 releaseList.await(5, TimeUnit.SECONDS)
             }
-            val body = if (list) rows else """{"allowed":true,"needs_guardian":false,"ticket":$ticket}"""
+            val body = when {
+                list -> rows
+                route == "/api/band/A1" -> """{"pass_id":"PASS-1","full_name":"Test Guest","tier":"GA","wristband_uid":"A1","state":"ACTIVE","status":"CHECKED_IN"}"""
+                else -> """{"allowed":true,"needs_guardian":false,"ticket":${ticket.dropLast(1)},"scans_today":${scans.size}}}"""
+            }
             val bytes = body.toByteArray()
             exchange.sendResponseHeaders(if (list) 200 else reply, bytes.size.toLong())
             exchange.responseBody.use { it.write(bytes) }
@@ -78,9 +84,26 @@ class TicketCacheTest {
         assertEquals(1, waits)
         assertEquals(ScanStatus.Success, result.status)
         assertEquals(listOf("/api/validate", "/api/validate"), calls.toList())
+        assertEquals(scans.first().getString("scan_id"), scans.last().getString("scan_id"))
         assertNull(api.ticketCount)
         reply = 404
         assertEquals(ScanStatus.Unknown, api.scan(Lookup("unknown")) { fail("Retried a 404") }.status)
+    }
+
+    @Test fun countEachCachedTicketAndBandOnce() = runBlocking {
+        rows = rows.replace("\"wristband_uid\":null", "\"wristband_uid\":\"A1\",\"band_state\":\"ACTIVE\"")
+            .replace("PRECHECKED", "CHECKED_IN")
+        reply = 200
+        assertTrue(api.sync())
+        val band = api.scan(Lookup(uid = "A1")) {}
+        assertEquals(ScanStatus.Active, band.status)
+        assertEquals(1, band.scansToday)
+        assertEquals(2, api.scan(Lookup("GA-1")) {}.scansToday)
+        assertTrue(api.clearCache())
+        assertEquals(3, api.scan(Lookup(uid = "A1")) {}.scansToday)
+        assertEquals(4, api.scan(Lookup("PASS-1")) {}.scansToday)
+        assertEquals(4, scans.map { it.getString("scan_id") }.distinct().size)
+        assertEquals(List(4) { "PASS-1" }, scans.map { it.getString("query") })
     }
 
     @Test fun connectionFailureRetriesAreBounded() = runBlocking {

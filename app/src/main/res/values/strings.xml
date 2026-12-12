@@ -1,6 +1,6 @@
 ﻿<resources>
     <string name="app_name">Hackstage Gate</string>
-    <string name="scan_ticket">Scanare bilet</string>
+    <string name="scan_ticket">Scanare brățară</string>
     <string name="holder_name">Nume</string>
     <string name="pass_id">ID</string>
     <string name="nfc_waiting">În așteptarea unui tag NFC</string>
@@ -17,7 +17,7 @@
     <string name="unknown">E404 · Bilet sau brățară necunoscută</string>
     <string name="offline">E503 · Server indisponibil. Verifică adresa și conexiunea.</string>
     <string name="invalid_response">E502 · Răspuns invalid de la server</string>
-    <string name="server">Setări dezvoltator</string>
+    <string name="server">Setări scanner</string>
     <string name="manual">Cod manual</string>
     <string name="query_hint">ID, cod bilet sau referință CEI</string>
     <string name="save">Salvează</string>

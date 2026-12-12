@@ -4,7 +4,9 @@ import android.graphics.Bitmap
 import android.content.Context
 import dev.keiji.jp2k.Config
 import dev.keiji.jp2k.Jp2kDecoder
-import kotlinx.coroutines.launch
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.MediaType.Companion.toMediaType
 import android.graphics.BitmapFactory
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
@@ -16,69 +18,95 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import java.net.HttpURLConnection
-import java.net.URL
+import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 internal const val MAX_PORTRAIT_BYTES = 2 * 1024 * 1024
 
-private fun endpoint(base: String, path: String, key: String): HttpURLConnection? {
-    val origin = URL(base)
-    val url = URL(origin, path)
-    if (url.host != origin.host || url.port != origin.port || url.userInfo != null) return null
-    return (url.openConnection() as HttpURLConnection).apply {
-        if (key.isNotBlank()) {
-            setRequestProperty("X-Gate-Photo-Key", key)
-        }
-        useCaches = false
-        instanceFollowRedirects = false
-        connectTimeout = 4000
-        readTimeout = 5000
+internal data class Photos(
+    val chip: Bitmap? = null,
+    val ticket: Bitmap? = null,
+    val message: String,
+    val failed: Boolean = false
+)
+
+private fun fetchPhoto(request: Request): ByteArray? {
+    executeGate(request).use { response ->
+        if (response.code == 404) return null
+        if (!response.isSuccessful) throw PhotoError(response.code)
+        val body = response.body ?: throw IOException()
+        if (body.contentLength() > MAX_PORTRAIT_BYTES) throw IOException()
+        val source = body.source()
+        if (source.request(MAX_PORTRAIT_BYTES + 1L)) throw IOException()
+        return source.readByteArray()
     }
 }
 
-private suspend fun savePhoto(base: String, path: String, photo: Bitmap, key: String): Boolean =
-    withContext(Dispatchers.IO) {
-        try {
-            val output = java.io.ByteArrayOutputStream()
-            if (!photo.compress(Bitmap.CompressFormat.JPEG, 90, output) ||
-                output.size() > MAX_PORTRAIT_BYTES
-            ) return@withContext false
-            val connection = endpoint(base, path, key) ?: return@withContext false
-            try {
-                connection.requestMethod = "PUT"
-                connection.doOutput = true
-                connection.setRequestProperty("Content-Type", "image/jpeg")
-                connection.setFixedLengthStreamingMode(output.size())
-                connection.outputStream.use { output.writeTo(it) }
-                connection.responseCode in listOf(200, 201, 204)
-            } finally {
-                connection.disconnect()
-            }
-        } catch (_: java.io.IOException) {
-            false
-        }
-    }
+private class PhotoError(val code: Int) : IOException()
 
-private fun fetchPhoto(base: String, path: String, key: String): ByteArray? {
-    val connection = endpoint(base, path, key) ?: return null
-    return try {
-        if (connection.responseCode != 200 || connection.contentLengthLong > MAX_PORTRAIT_BYTES) return null
-        connection.inputStream.use { input ->
-            val output = java.io.ByteArrayOutputStream()
-            val buffer = ByteArray(8192)
-            while (true) {
-                val count = input.read(buffer)
-                if (count < 0) break
-                if (output.size() + count > MAX_PORTRAIT_BYTES) return null
-                output.write(buffer, 0, count)
-            }
-            output.toByteArray()
+private fun savePhoto(request: Request, image: Bitmap) {
+    val output = java.io.ByteArrayOutputStream()
+    if (!image.compress(Bitmap.CompressFormat.JPEG, 90, output) || output.size() > MAX_PORTRAIT_BYTES) {
+        throw IOException()
+    }
+    val put = request.newBuilder().header("If-None-Match", "*")
+        .put(output.toByteArray().toRequestBody("image/jpeg".toMediaType())).build()
+    executeGate(put, 8000).use { response ->
+        // Another gate may have created the thumbnail after our GET.
+        if (!response.isSuccessful && response.code != 412) throw PhotoError(response.code)
+    }
+}
+
+internal suspend fun loadPhotos(
+    context: Context,
+    server: String,
+    passId: String,
+    chipData: ByteArray? = null,
+    mayStore: Boolean = false
+): Photos = withContext(Dispatchers.IO) {
+    val chip = try {
+        chipData?.let { decodePortrait(context, it, true) }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        null
+    }
+    fun failure(text: String) = Photos(chip, message = text, failed = true)
+    val base = server.trim().trimEnd('/')
+    if (!base.startsWith("https://") || !com.example.scannermemelc.validServer(base)) {
+        return@withContext failure("Photos require an HTTPS server.")
+    }
+    if (!passId.matches(Regex("[A-Za-z0-9._-]{1,128}")) || passId in setOf(".", "..")) {
+        return@withContext failure("Missing or invalid pass ID.")
+    }
+    try {
+        val request = Request.Builder().url("$base/api/tickets/$passId/photo")
+            .header("Cache-Control", "no-store").build()
+        var bytes = fetchPhoto(request)
+        var saved = false
+        if (bytes == null && chip != null && mayStore) {
+            savePhoto(request, chip)
+            bytes = fetchPhoto(request) ?: return@withContext failure("Could not verify the saved thumbnail.")
+            saved = true
         }
-    } finally {
-        connection.disconnect()
+        if (bytes == null) {
+            return@withContext when {
+                chip != null -> failure("Photo not saved. Check the ID number on this ticket.")
+                chipData != null -> failure("Could not decode the ID portrait.")
+                else -> Photos(message = "No photo on file")
+            }
+        }
+        val thumbnail = decodePortrait(context, bytes, false)
+            ?: return@withContext failure("Could not display the server photo.")
+        Photos(chip, thumbnail, if (saved) "Thumbnail saved" else "Photo on file")
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: PhotoError) {
+        failure(if (e.code == 401 || e.code == 403) "Photo access denied. Check the gate server version." else "Photo request failed (HTTP ${e.code}).")
+    } catch (_: Exception) {
+        failure("Could not sync the photo. Check the connection.")
     }
 }
 
@@ -103,107 +131,56 @@ private suspend fun decodePortrait(context: Context, data: ByteArray, fromChip: 
     return BitmapFactory.decodeByteArray(data, 0, data.size, options)
 }
 
-private data class Photos(val chip: Bitmap?, val ticket: Bitmap?)
+internal fun CheckInUiState.canStorePortrait(): Boolean {
+    val doc = ceiReadResult?.documentNumber?.trim()?.takeIf { it.isNotBlank() } ?: return false
+    val result = validateResult ?: return false
+    return !result.isHttpError && !result.fromCache &&
+        doc.equals(result.ticket?.ceiRef?.trim(), ignoreCase = true)
+}
 
 @Composable
 internal fun PortraitReview(state: CheckInUiState, onMatch: () -> Unit, onCancel: () -> Unit) {
     val ticket = state.validateResult?.ticket
     val chip = state.ceiReadResult?.portrait
     val context = LocalContext.current.applicationContext
-    val scope = rememberCoroutineScope()
-    val destination = ticket?.passId?.takeIf { it.isNotBlank() }?.let {
-        "/api/tickets/${android.net.Uri.encode(it)}/photo"
-    }
-    var input by remember { mutableStateOf("") }
-    var key by remember { mutableStateOf("") }
-    val path = destination
-    val secure = state.apiBaseUrl.startsWith("https://", ignoreCase = true)
-    var saving by remember { mutableStateOf(false) }
-    var saved by remember { mutableStateOf<Boolean?>(null) }
-    val photos by produceState<Photos?>(null, chip, path, state.apiBaseUrl, key) {
+    val server = state.apiBaseUrl.trim().trimEnd('/')
+    var attempt by remember { mutableIntStateOf(0) }
+    val photos by produceState<Photos?>(null, chip, ticket, server, attempt) {
         value = null
-        value = withContext(Dispatchers.IO) {
-            suspend fun load(fromChip: Boolean, source: () -> ByteArray?): Bitmap? = try {
-                source()?.let { decodePortrait(context, it, fromChip) }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                null
-            }
-            Photos(load(true) { chip }, load(false) { path?.let { fetchPhoto(state.apiBaseUrl, it, key) } })
-        }
+        value = loadPhotos(context, server, ticket?.passId.orEmpty(), chip, state.canStorePortrait())
     }
+    val review = state.state == CheckInState.PHOTO_REVIEW
     Column(
-        Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+        Modifier.fillMaxWidth().then(if (review) Modifier.verticalScroll(rememberScrollState()) else Modifier),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Text("Check attendee photo", style = MaterialTheme.typography.titleLarge)
-        Text(ticket?.fullName?.ifBlank { null } ?: state.ceiReadResult?.fullName.orEmpty())
-        if (secure && destination != null && !saving) {
-            OutlinedTextField(
-                value = input,
-                onValueChange = { input = it },
-                label = { Text("Photo access key") },
-                visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
-                singleLine = true,
-                trailingIcon = {
-                    TextButton(onClick = { key = input }, enabled = input.isNotBlank()) { Text("Load") }
-                }
-            )
+        if (review) {
+            Text("Check attendee photo", style = MaterialTheme.typography.titleLarge)
+            Text(ticket?.fullName?.ifBlank { null } ?: state.ceiReadResult?.fullName.orEmpty())
+            ticket?.scansToday?.let { Text("Scans today · $it", color = MaterialTheme.colorScheme.primary) }
         }
         val result = photos
         if (result == null) {
-            CircularProgressIndicator()
-            Text("Loading photos…")
+            LinearProgressIndicator(Modifier.fillMaxWidth())
+            Text("Checking the server photo…")
         } else {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Column(Modifier.weight(1f)) {
-                    Text("Document")
-                    val image = result.chip
-                    if (image != null) {
-                        Image(image.asImageBitmap(), "Chip portrait", Modifier.fillMaxWidth().height(200.dp))
-                    } else {
-                        Text("Check the original document photo in person.")
-                    }
-                }
-                Column(Modifier.weight(1f)) {
-                    Text("Precheck")
-                    val image = result.ticket
-                    if (image != null) {
-                        Image(image.asImageBitmap(), "Precheck photo", Modifier.fillMaxWidth().height(200.dp))
-                    } else {
-                        Text(if (!secure) "Photo access requires HTTPS" else "No photo available")
-                    }
-                }
+            val image = result.ticket ?: result.chip
+            if (image != null) {
+                Image(image.asImageBitmap(), "Attendee portrait", Modifier.fillMaxWidth().height(if (review) 206.dp else 128.dp))
             }
-            Text("Compare the attendee with the original ID and all available photos before issuing a wristband.")
-            if (result.chip != null && destination != null && saved != true) {
-                if (secure && key.isNotBlank()) {
-                    Button(
-                        enabled = !saving,
-                        onClick = {
-                            saving = true
-                            scope.launch {
-                                saved = savePhoto(state.apiBaseUrl, destination, result.chip, key)
-                                saving = false
-                                if (saved == true) onMatch()
-                            }
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(if (saving) "Saving…" else "Match confirmed · Save ID photo for future visits")
-                    }
-                    if (saved == false) Text("Photo save failed. Retry or continue without saving.")
-                } else {
-                    Text("Chip photo is temporary. HTTPS and photo access are required to save it.")
-                }
+            Text(result.message, color = if (result.failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
+            if (result.failed && server.startsWith("https://")) {
+                OutlinedButton(onClick = { attempt++ }) { Text("Retry photo sync") }
             }
-            Button(onClick = onMatch, enabled = !saving, modifier = Modifier.fillMaxWidth()) {
-                Text("Match confirmed · Continue without saving")
+            if (review) {
+                Text("Compare the attendee with the original ID and the available photo before issuing a wristband.")
+                Button(onClick = onMatch, modifier = Modifier.fillMaxWidth()) {
+                    Text(if (result.failed) "Match confirmed · Continue without sync" else "Match confirmed · Continue")
+                }
             }
         }
-        OutlinedButton(onClick = onCancel, enabled = !saving, modifier = Modifier.fillMaxWidth()) {
-            Text("Mismatch or cancel")
+        if (review) {
+            OutlinedButton(onClick = onCancel, modifier = Modifier.fillMaxWidth()) { Text("Mismatch or cancel") }
         }
     }
 }

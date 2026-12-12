@@ -1,6 +1,6 @@
 ﻿# Festival ticket scanner
 
-Open the repository root in Android Studio. Check-in is the home screen. Choose **Wristband scanner** to enter read-only scanner mode. Android Back returns to check-in. Both screens share one API URL. The scanner checks a compressed local cache first and queries the API on a miss.
+Open the repository root in Android Studio. Check-in is the home screen. Choose **Wristband scanner** to enter scanner mode. Android Back returns to check-in. Both screens share one API URL. The server counts recognized scans in **Scans Today**. The scanner leaves the NFC payload unchanged. The scanner checks a compressed local cache first and queries the API on a miss.
 
 ## Run
 
@@ -14,7 +14,17 @@ From this directory on Windows, run ` .\gradlew.bat assembleDebug testDebugUnitT
 ## Read an electronic ID
 
 1. Choose **Scan ID** or scan a ticket QR during registration. Frame the printed MRZ lines in the camera. The app checks the document number, birth date and expiry date against their check digits on the phone. **Quick Test MRZ** uses fictitious data and cannot unlock a real card.
-2. When the NFC prompt appears, rest the phone’s NFC antenna over the ID and hold both still. The first authentication reply can take up to a minute. Keep the card in place while the portrait percentage advances.
+2. When the NFC prompt appears, rest the phone’s NFC antenna over the ID and hold both still. The first authentication reply can take up to a minute. When no thumbnail is on file, keep the card in place while the portrait percentage advances. A saved thumbnail lets the app skip this step.
 3. If contact breaks, the reader starts one fresh NFC session using the same MRZ. Lift and replace the card if the phone is waiting for it. After a second interruption, choose **Retry NFC** to start again without the camera. If the printed values differ from the ones on screen, use **Rescan MRZ**. Ticket lookup runs after the chip read. A lookup error can be retried without reading the chip again.
+
+## Use the mDNS gate
+
+The default endpoint is `https://hackstage-gate.local:8443`. If Android cannot resolve this hostname on the hotspot, the client tries 10.59.92.224 with the same hostname and certificate checks. For a self-signed debug server, verify the SHA-256 fingerprint with the operator and copy **only** the public certificate to the workstation. In the database directory with its virtual environment active, generate the ignored debug configuration before building.
+
+```sh
+python -c "from gate_proxy import configure_android, Path; configure_android('hackstage-gate.local', Path('gate-public.pem'))"
+```
+
+Open the gear, confirm the HTTPS address and tap **Salvează**. The app does not send a photo key. Deploy the updated API and HTTPS gateway together. An older gateway may reject photo requests even when its health check succeeds. Release builds use platform trust.
 
 See [API_HANDOFF.md](API_HANDOFF.md) for request examples, cache behavior, error codes, and seeded test cases.

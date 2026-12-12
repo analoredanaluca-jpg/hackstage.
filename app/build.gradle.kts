@@ -23,7 +23,7 @@ android {
     }
 
     // Optional local demo certificate. Release builds use platform trust only.
-    val gate = rootProject.file("database/.proxy/android")
+    val gate = rootProject.file(providers.gradleProperty("gateConfigDir").getOrElse("database/.proxy/android"))
     val gateCert = gate.resolve("res/raw/gate_server.pem")
     val gateHost = if (gateCert.isFile()) {
         val cert = gateCert.inputStream().use {
@@ -61,6 +61,7 @@ android {
 }
 
 dependencies {
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.compose.material3)
