@@ -1,0 +1,247 @@
+package com.example.questsapp.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.questsapp.data.GOAL
+import com.example.questsapp.data.QuestsViewModel
+import kotlinx.coroutines.delay
+import java.time.Duration
+import java.time.LocalDateTime
+
+private val FESTIVAL_START: LocalDateTime = LocalDateTime.of(2027, 7, 7, 0, 0)
+private val CARD_PADDING = PaddingValues(horizontal = 24.dp, vertical = 22.dp)
+
+private enum class HomeDestination { QUESTS, REWARDS, BRACELET }
+
+private data class ActionCard(val title: String, val sub: String, val accent: Color, val tint: Color, val opens: HomeDestination)
+
+private val actionCards = listOf(
+    ActionCard("QUEST-URI", "Strânge puncte și deblochează niveluri", GREEN, Color(0xFF0C0D0C), HomeDestination.QUESTS),
+    ActionCard("RECOMPENSE", "Perks, vouchere Nibiru și drop-uri Legendary din puncte", PINK, Color(0xFF120C14), HomeDestination.REWARDS),
+    ActionCard("BRĂȚARA MEA", "Scanează cipul NFC și adaugă punctele de pe brățară în cont", GREEN, Color(0xFF0A150E), HomeDestination.BRACELET),
+)
+
+@Composable
+private fun TimeBox(value: Long, label: String, modifier: Modifier = Modifier) {
+    Column(
+        modifier
+            .clip(RoundedCornerShape(16.dp))
+            .background(GREEN_SOFT)
+            .border(1.dp, GREEN_BORDER, RoundedCornerShape(16.dp))
+            .padding(vertical = 12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text("%02d".format(value), color = Color.White, fontFamily = Anton, fontSize = 28.sp)
+        Text(label, color = GREEN, fontSize = 9.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.sp)
+    }
+}
+
+@Composable
+fun HomeScreen(
+    vm: QuestsViewModel,
+    onOpenQuests: () -> Unit,
+    onOpenBagCheck: () -> Unit,
+    onOpenRewards: () -> Unit,
+    onOpenBracelet: () -> Unit,
+) {
+    val quests by vm.quests.collectAsState()
+    val balance by vm.pointsBalance.collectAsState()
+    val next = quests.firstOrNull { !it.done }
+    val pct = (balance.toFloat() / GOAL).coerceIn(0f, 1f)
+
+    var now by remember { mutableStateOf(LocalDateTime.now()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(1000)
+            now = LocalDateTime.now()
+        }
+    }
+    val total = Duration.between(now, FESTIVAL_START).seconds.coerceAtLeast(0L)
+
+    // Videoul de fundal se termină la titlul "EXPLOREAZĂ" (cu fade în partea de jos)
+    var videoHeightPx by remember { mutableIntStateOf(0) }
+    var containerCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    val density = LocalDensity.current
+
+    Box(
+        Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .onGloballyPositioned { containerCoords = it }
+    ) {
+    if (videoHeightPx > 0) {
+        HeroVideoBackground(
+            Modifier
+                .fillMaxWidth()
+                .height(with(density) { videoHeightPx.toDp() })
+        )
+    }
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 56.dp)
+    ) {
+        BrandHeader()
+
+        // Hero
+        Text("7–11 IULIE 2027", color = GREEN, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.8.sp)
+        Spacer(Modifier.height(8.dp))
+        Text(
+            buildAnnotatedString {
+                append("THE WORLD’S ")
+                withStyle(SpanStyle(color = GREEN)) { append("LARGEST") }
+                append("\nHIP-HOP FESTIVAL")
+            },
+            color = Color.White, fontFamily = Anton, fontSize = 44.sp, lineHeight = 52.sp,
+        )
+        Spacer(Modifier.height(20.dp))
+
+        // Countdown
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            TimeBox(total / 86400, "ZILE", Modifier.weight(1f))
+            TimeBox((total % 86400) / 3600, "ORE", Modifier.weight(1f))
+            TimeBox((total % 3600) / 60, "MIN", Modifier.weight(1f))
+            TimeBox(total % 60, "SEC", Modifier.weight(1f))
+        }
+        Spacer(Modifier.height(22.dp))
+
+        // Balanță brățară
+        AppCard(textured = true, contentPadding = CARD_PADDING, onClick = onOpenQuests) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                Column(Modifier.weight(1f)) {
+                    Text("BALANȚĂ BRĂȚARĂ", color = MUTED, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.4.sp)
+                    Spacer(Modifier.height(6.dp))
+                    Row(verticalAlignment = Alignment.Bottom) {
+                        Text("$balance", color = Color.White, fontFamily = Anton, fontSize = 40.sp)
+                        Spacer(Modifier.width(6.dp))
+                        Text("/ $GOAL PTS", color = MUTED, fontFamily = Anton, fontSize = 20.sp, modifier = Modifier.padding(bottom = 5.dp))
+                    }
+                }
+                ChevronCircle(GREEN)
+            }
+            Spacer(Modifier.height(14.dp))
+            Box(Modifier.fillMaxWidth().height(7.dp).clip(CircleShape).background(Color(0x14FFFFFF))) {
+                Box(Modifier.fillMaxWidth(pct).fillMaxHeight().background(GREEN))
+            }
+            Spacer(Modifier.height(8.dp))
+            Text(
+                "${quests.count { it.done }} din ${quests.size} quest-uri completate",
+                color = MUTED, fontSize = 13.sp, lineHeight = 19.sp,
+            )
+        }
+        Spacer(Modifier.height(16.dp))
+
+        // Daily Quest: Bag Check
+        AppCard(
+            background = Color(0xFF0A150E),
+            borderColor = GREEN_BORDER,
+            textured = true,
+            contentPadding = CARD_PADDING,
+                onClick = onOpenBagCheck,
+        ) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    Modifier
+                        .clip(CircleShape)
+                        .background(GREEN_SOFT)
+                        .border(1.dp, GREEN_BORDER, CircleShape)
+                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                ) {
+                    Text("⚡ DAILY QUEST · AI", color = GREEN, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 0.9.sp)
+                }
+                Text("VERIFICĂ →", color = GREEN, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 0.8.sp)
+            }
+            Spacer(Modifier.height(16.dp))
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                Box(
+                    Modifier
+                        .size(48.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(GREEN_SOFT)
+                        .border(1.dp, GREEN_BORDER, RoundedCornerShape(14.dp)),
+                    contentAlignment = Alignment.Center,
+                ) { Text("🎒", fontSize = 24.sp) }
+                Column(Modifier.weight(1f)) {
+                    Text("Bag Check", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "Scanează-ți geanta cu AI înainte de intrare ca să vezi rapid ce obiecte sunt permise în festival.",
+                        color = MUTED, fontSize = 12.sp, lineHeight = 18.sp,
+                    )
+                }
+            }
+        }
+
+        // Explorează
+        SectionTitle(
+            "EXPLOREAZĂ",
+            Modifier
+                .onGloballyPositioned { title ->
+                    containerCoords?.takeIf { it.isAttached }?.let { parent ->
+                        videoHeightPx = parent.localPositionOf(title, Offset.Zero).y.toInt()
+                    }
+                }
+                .padding(top = 18.dp, bottom = 14.dp)
+        )
+        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            actionCards.forEach { item ->
+                AppCard(
+                    background = item.tint, textured = true, contentPadding = CARD_PADDING,
+                    onClick = when (item.opens) {
+                        HomeDestination.QUESTS -> onOpenQuests
+                        HomeDestination.REWARDS -> onOpenRewards
+                        HomeDestination.BRACELET -> onOpenBracelet
+                    },
+                ) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                        Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                            Text(item.title, color = Color.White, fontFamily = Anton, fontSize = 28.sp, lineHeight = 33.sp)
+                            Spacer(Modifier.height(6.dp))
+                            Text(item.sub, color = MUTED, fontSize = 13.sp, lineHeight = 19.sp)
+                        }
+                        ChevronCircle(item.accent)
+                    }
+                }
+            }
+        }
+
+        // Următorul quest
+        SectionTitle("URMĂTORUL QUEST", Modifier.padding(top = 18.dp, bottom = 14.dp))
+        if (next != null) {
+            AppCard(background = CARD_FEATURED, borderColor = GREEN_BORDER, textured = true, contentPadding = CARD_PADDING, onClick = onOpenQuests) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(next.title, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold, lineHeight = 23.sp, modifier = Modifier.weight(1f))
+                    Pill(if (next.reward != null) "🎁 ${next.reward}" else "+${next.points} PTS", GREEN, DARK_ON_GREEN)
+                }
+                Spacer(Modifier.height(12.dp))
+                Text("📍 ${next.location} · 🕒 ${next.start} – ${next.end}", color = MUTED, fontSize = 12.sp, lineHeight = 18.sp)
+            }
+        } else {
+            AppCard(contentPadding = CARD_PADDING) {
+                Text("Ai terminat toate quest-urile 🔥", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+    }
+}
