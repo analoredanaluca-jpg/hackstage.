@@ -17,7 +17,7 @@ object QuestPointsConfig {
     const val LAST_ONE_STANDING = 300
 
     /** Punctele de la care e plină bara de progres. */
-    const val GOAL = 10_000
+    const val GOAL = 15_000
 
     /** true = ignoră ferestrele orare (pentru test). Pune false la festival. */
     const val IGNORE_TIME_WINDOWS = true

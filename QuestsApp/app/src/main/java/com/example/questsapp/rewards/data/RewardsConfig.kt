@@ -8,27 +8,30 @@ import java.time.ZoneId
  * Quest-urile dau 100–350 XP, deci Legendary înseamnă grind de mai multe zile.
  */
 object RewardPricesConfig {
-    // 1. Instant Festival Perks
-    const val STICKER_PACK = 150
-    const val HYDRATION_PASS = 200
-    const val COFFEE_ENERGY = 300
-    const val POLAROID_PRINT = 350
-    const val SNACK_BITE = 450
-    const val FAST_LANE = 600
+    // Calibrare: un participant obișnuit strânge ~800 puncte/zi (~5.000 pe festival),
+    // unul activ ~1.600/zi (~9.000), unul hardcore ~12.000–14.000.
 
-    // 2. Nibiru Deals & Vouchers
-    const val NIBIRU_AMUSEMENT = 400
-    const val NIBIRU_FOOD_BEER = 500
-    const val NIBIRU_MUSEUM = 550
-    const val NIBIRU_SHOPPING = 650
-    const val NIBIRU_ARENA = 750
+    // 1. Instant Festival Perks: ~o jumătate de zi – o zi de quest-uri.
+    const val STICKER_PACK = 400
+    const val HYDRATION_PASS = 500
+    const val COFFEE_ENERGY = 750
+    const val POLAROID_PRINT = 900
+    const val SNACK_BITE = 1_100
+    const val FAST_LANE = 1_500
 
-    // 3. Legendary Drops & Raffles
-    const val RAFFLE_GOLDEN_PASS = 2_500   // per bilet
-    const val RAFFLE_HQ_TOUR = 3_000       // per bilet
-    const val VAULT_MYSTERY_BOX = 6_000
-    const val HQ_TOUR_DIRECT = 8_500
-    const val LIMITED_MERCH = 10_000
+    // 2. Nibiru Deals & Vouchers: reduceri cu valoare reală, ~1–2 zile de quest-uri.
+    const val NIBIRU_AMUSEMENT = 1_200
+    const val NIBIRU_FOOD_BEER = 1_500
+    const val NIBIRU_MUSEUM = 1_800
+    const val NIBIRU_SHOPPING = 2_000
+    const val NIBIRU_ARENA = 2_500
+
+    // 3. Legendary Drops & Raffles: pentru cei care joacă tot festivalul.
+    const val RAFFLE_GOLDEN_PASS = 3_000   // per bilet
+    const val RAFFLE_HQ_TOUR = 3_500       // per bilet
+    const val VAULT_MYSTERY_BOX = 9_000
+    const val HQ_TOUR_DIRECT = 13_000
+    const val LIMITED_MERCH = 15_000
 }
 
 object RewardsConfig {
