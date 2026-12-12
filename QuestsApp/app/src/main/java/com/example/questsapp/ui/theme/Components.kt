@@ -33,6 +33,7 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.questsapp.data.Quest
@@ -269,27 +270,28 @@ fun QuestCard(q: Quest, onToggle: () -> Unit) {
         modifier = Modifier.alpha(if (q.done) 0.6f else 1f),
         background = if (featured) CARD_FEATURED else CARD,
         borderColor = if (featured) GREEN_BORDER else BORDER,
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
         onClick = onToggle,
     ) {
-        if (featured) {
-            Pill("BONUS MAINSTAGE", GREEN, DARK_ON_GREEN, modifier = Modifier.align(Alignment.Start))
-            Spacer(Modifier.height(12.dp))
-        }
-        // Ca pe cardurile de bilete BP: titlu mare + detalii în text gri, punctele mari în dreapta. Fără iconițe.
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.Top) {
+        // Compact: titlu + o singură linie gri, punctele în dreapta. Detaliile sunt în ecranul quest-ului.
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text(q.title.uppercase(), color = Color.White, fontFamily = Anton, fontSize = 24.sp, lineHeight = 29.sp)
-                Spacer(Modifier.height(4.dp))
-                Text(q.location, color = MUTED, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, lineHeight = 18.sp)
+                Text(
+                    q.title.uppercase(), color = Color.White, fontFamily = Anton, fontSize = 18.sp, lineHeight = 22.sp,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.height(3.dp))
+                val sub = when {
+                    q.comingSoon -> "Coming soon"
+                    else -> "${q.location} · ${q.scheduleLine()}"
+                }
+                Text(sub, color = MUTED, fontSize = 12.sp, lineHeight = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            QuestReward(q)
+            when {
+                q.done -> Text("DONE", color = MUTED, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.sp)
+                q.reward != null -> Pill(q.reward.uppercase(), GREEN, DARK_ON_GREEN)
+                else -> Text("+${q.points}", color = GREEN, fontFamily = Anton, fontSize = 22.sp)
+            }
         }
-        Spacer(Modifier.height(10.dp))
-        Text(q.scheduleLine(), color = Color(0xFFC7CCD6), fontSize = 13.sp, lineHeight = 19.sp)
-        Spacer(Modifier.height(14.dp))
-        Text(
-            if (q.comingSoon) "Coming soon" else if (q.route != null) "Tap to open →" else if (q.done) "Tap to undo" else "Tap to check in →",
-            color = GREEN.copy(alpha = 0.85f), fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
-        )
     }
 }

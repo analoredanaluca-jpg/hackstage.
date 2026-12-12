@@ -140,7 +140,7 @@ fun QuestsScreen(vm: QuestsViewModel, onOpenRoute: (String) -> Unit, onBack: () 
                     val route = q.route
                     if (route != null) onOpenRoute(route) else vm.toggleQuest(q.id)
                 }
-                Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.height(10.dp))
             }
         }
     }
