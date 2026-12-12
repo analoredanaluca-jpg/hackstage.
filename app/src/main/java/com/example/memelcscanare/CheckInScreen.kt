@@ -69,6 +69,7 @@ fun CheckInScreen(
     onConfirmDocument: () -> Unit,
     onRetryDbCheck: () -> Unit,
     onCosignGuardian: () -> Unit,
+    onRetryNfc: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     Column(
@@ -231,7 +232,8 @@ fun CheckInScreen(
                     mrzData = uiState.mrzData,
                     status = ceiStatus,
                     onManualCheck = onStartDocumentCheck,
-                    onCancel = onResetToIdle
+                    onCancel = onResetToIdle,
+                    onRetryNfc = onRetryNfc
                 )
             }
 
@@ -441,7 +443,8 @@ private fun CeiNfcContent(
     mrzData: MrzData?,
     status: String,
     onManualCheck: () -> Unit,
-    onCancel: () -> Unit
+    onCancel: () -> Unit,
+    onRetryNfc: () -> Unit
 ) {
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(
@@ -474,6 +477,9 @@ private fun CeiNfcContent(
             ) {
                 OutlinedButton(onClick = onCancel, modifier = Modifier.weight(1f)) {
                     Text("Cancel")
+                }
+                OutlinedButton(onClick = onRetryNfc, modifier = Modifier.weight(1f)) {
+                    Text("Retry NFC")
                 }
                 Button(onClick = onManualCheck, modifier = Modifier.weight(1f)) {
                     Text("Check manually")

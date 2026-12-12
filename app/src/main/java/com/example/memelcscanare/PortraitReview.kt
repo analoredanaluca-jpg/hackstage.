@@ -120,7 +120,7 @@ internal fun PortraitReview(state: CheckInUiState, onMatch: () -> Unit, onCancel
     val secure = state.apiBaseUrl.startsWith("https://", ignoreCase = true)
     var saving by remember { mutableStateOf(false) }
     var saved by remember { mutableStateOf<Boolean?>(null) }
-    val photos by produceState<Photos?>(null, chip, path, state.apiBaseUrl) {
+    val photos by produceState<Photos?>(null, chip, path, state.apiBaseUrl, key) {
         value = null
         value = withContext(Dispatchers.IO) {
             suspend fun load(fromChip: Boolean, source: () -> ByteArray?): Bitmap? = try {

@@ -42,6 +42,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val gateUrl = com.example.scannermemelc.BuildConfig.GATE_URL
+        if (gateUrl.isNotBlank() && settings.getString("configuredGate", null) != gateUrl) {
+            settings.edit().putString("server", gateUrl).putString("configuredGate", gateUrl).apply()
+        }
         nfcController = FestivalNfcController(this)
         enableEdgeToEdge()
 
@@ -94,11 +98,13 @@ class MainActivity : ComponentActivity() {
                 var ceiStatus by remember(uiState.state, uiState.mrzData) {
                     mutableStateOf("Starting NFC reader…")
                 }
+                var nfcRetryTrigger by remember { mutableStateOf(0) }
                 val focused = androidx.compose.ui.platform.LocalWindowInfo.current.isWindowFocused
                 LaunchedEffect(
                     focused,
                     uiState.state, uiState.mrzData, uiState.validateResult,
-                    uiState.guardianOverride, uiState.apiBaseUrl, uiState.scannedQuery
+                    uiState.guardianOverride, uiState.apiBaseUrl, uiState.scannedQuery,
+                    nfcRetryTrigger
                 ) {
                     fun startReader() {
                         when (uiState.state) {
@@ -215,6 +221,10 @@ class MainActivity : ComponentActivity() {
                         onConfirmDocument = viewModel::confirmDocument,
                         onRetryDbCheck = viewModel::retryDbCheck,
                         onCosignGuardian = viewModel::cosignGuardian,
+                        onRetryNfc = {
+                            nfcRetryTrigger++
+                            ceiStatus = "Restarting NFC reader… Keep card away."
+                        },
                         modifier = Modifier.padding(innerPadding)
                     )
                 }

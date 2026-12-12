@@ -1,3 +1,6 @@
+import java.security.cert.CertificateFactory
+import java.security.cert.X509Certificate
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
@@ -19,7 +22,27 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    // Optional local demo certificate. Release builds use platform trust only.
+    val gate = rootProject.file("database/.proxy/android")
+    val gateCert = gate.resolve("res/raw/gate_server.pem")
+    val gateHost = if (gateCert.isFile()) {
+        val cert = gateCert.inputStream().use {
+            CertificateFactory.getInstance("X.509").generateCertificate(it)
+        } as X509Certificate
+        cert.subjectAlternativeNames.first { it.first() == 7 }[1] as String
+    } else null
+    if (gate.resolve("AndroidManifest.xml").isFile) {
+        sourceSets.getByName("debug") {
+            manifest.srcFile(gate.resolve("AndroidManifest.xml"))
+            res.srcDir(gate.resolve("res"))
+        }
+    }
+
+    defaultConfig.buildConfigField("String", "GATE_URL", "\"\"")
     buildTypes {
+        debug {
+            if (gateHost != null) buildConfigField("String", "GATE_URL", "\"https://$gateHost:8443\"")
+        }
         release {
             optimization {
                 enable = true
@@ -33,6 +56,7 @@ android {
     }
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 }
 

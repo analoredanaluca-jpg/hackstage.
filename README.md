@@ -27,6 +27,8 @@ python -m uvicorn api:app --host 127.0.0.1 --port 8000 --no-proxy-headers
 
 ## Portraits
 
+For the LAN demo follow the [HTTPS gate proxy setup](database/README.md#android-https-gate-proxy) before building the APK. It generates a local photo key and a debug-only certificate for the server IP.
+
 HTTP demo mode supports local chip review and manual comparison. Remote photo storage requires an HTTPS API endpoint and a server-side `FESTIVAL_PHOTO_KEY` supplied outside Git. Enter the key at photo review and tap **Load**. Confirm and save only with permission. The API reads and writes the dashboard's existing per-ticket JPEG XL thumbnail through GET and PUT on `/api/tickets/{pass_id}/photo`. A new ticket for the same person does not automatically inherit an earlier photo. The local dashboard can remove stored thumbnails.
 
 ## Verification

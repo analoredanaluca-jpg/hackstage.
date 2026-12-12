@@ -104,3 +104,21 @@ Keep FastAPI on loopback behind the proxy and protect the database and backups.
 ```
 
 Tests create temporary SQLite databases and never seed the working database.
+
+## Android HTTPS gate proxy
+
+Start the loopback API first. Use the same SQLite path in both commands. For the demo, run these in two terminals from the database directory with the environment activated. Install requirements.txt and OpenSSL first.
+
+```sh
+FESTIVAL_DB="$PWD/demo.db" python -m uvicorn api:app --host 127.0.0.1 --port 8000 --no-proxy-headers
+```
+
+```sh
+python gate_proxy.py --interface 10.59.92.224/24 --db demo.db
+```
+
+Use the server's own Wi-Fi address and subnet. The proxy listens on HTTPS port 8443, forwards gate operations to loopback, and runs the existing authenticated thumbnail handlers against the same SQLite file. It does not expose the dashboard. Use only a trusted demo network with synthetic attendees. Standard gate operations do not require a login.
+
+Build the Android debug APK **after** starting the proxy. The build uses the generated public certificate for this IP only. Release builds use platform trust. The app selects the generated URL the first time it sees that endpoint. At photo review, enter the local key from `.proxy/photo-key.txt`, tap **Load**, compare the attendee with the images and select **Match confirmed · Save ID photo for future visits**. Saving replaces the ticket's reference thumbnail. Skipping the save leaves the previous image unchanged.
+
+Keep the private key and access key on the server and out of Git. The generated certificate lasts 90 days. To rotate it, stop the proxy, move the IP-specific .pem and .key files outside the workspace into private storage, restart and rebuild the APK. For a new Wi-Fi IP rerun the command with the new interface and rebuild. Run `python -m unittest test_gate_proxy` in a fresh process for the isolated gate upload test.
