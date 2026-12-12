@@ -1,5 +1,8 @@
 ﻿package com.example.scannermemelc
 
+import android.os.Build
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
@@ -116,10 +119,19 @@ internal class TicketCache(private val file: File, private val server: String) {
                     zip.closeEntry()
                 }
             }
-            return synchronized(lock) { revision == generation && temp.renameTo(file) }
+            return synchronized(lock) { revision == generation && publish(temp) }
         } finally {
             temp.delete()
         }
+    }
+
+    // File.renameTo cannot replace an existing snapshot on Windows. The JVM
+    // test stub reports SDK_INT == 0. Android 24–25 use POSIX rename.
+    @android.annotation.SuppressLint("NewApi")
+    private fun publish(temp: File): Boolean {
+        if (Build.VERSION.SDK_INT in 1..25) return temp.renameTo(file)
+        Files.move(temp.toPath(), file.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+        return true
     }
 
     fun clear(): Boolean = synchronized(lock) {

@@ -152,14 +152,21 @@ class ManagementTest(unittest.TestCase):
         path = "/api/tickets/PASS-0001/photo"
         buf = BytesIO()
         Image.new("RGB", (20, 20), "blue").save(buf, "JPEG")
-        with patch.dict(os.environ, FESTIVAL_PHOTO_KEY="test-only"):
-            with TestClient(self.api.app, base_url="https://testserver") as gate:
-                self.assertEqual(gate.get(path).status_code, 403)
-                gate.headers["X-Gate-Photo-Key"] = "test-only"
-                self.assertEqual(gate.put(path, content=buf.getvalue()).status_code, 200)
-                self.assertEqual(gate.get(path).headers["content-type"], "image/png")
-                self.assertEqual(self.client.get("/admin/tickets/PASS-0001/thumbnail?preview=true").content,
-                                 gate.get(path).content)
+        self.assertEqual(self.client.get(path).status_code, 403)
+        with TestClient(self.api.app, base_url="https://testserver") as gate:
+            status = "/api/tickets/portrait-status"
+            doc = {"cei_ref": "cei-880001"}
+            self.assertFalse(gate.post(status, json=doc).json()["has_thumbnail"])
+            def upload(_):
+                return gate.put(path, content=buf.getvalue()).status_code
+            with ThreadPoolExecutor(2) as pool:
+                self.assertEqual(sorted(pool.map(upload, range(2))), [200, 412])
+            self.assertTrue(gate.post(status, json=doc).json()["has_thumbnail"])
+            self.assertFalse(gate.post(status, json={"cei_ref": "other"}).json()["has_thumbnail"])
+            self.assertEqual(self.ticket()["scans_today"], 0)
+            self.assertEqual(gate.get(path).headers["content-type"], "image/png")
+            self.assertEqual(self.client.get("/admin/tickets/PASS-0001/thumbnail?preview=true").content,
+                             gate.get(path).content)
 
     def test_existing_database_migration(self):
         with closing(sqlite3.connect(self.path)) as conn:
@@ -204,6 +211,17 @@ class ManagementTest(unittest.TestCase):
         self.assertEqual(self.ticket()["has_thumbnail"], 1)
         self.assertEqual(self.client.delete(route).status_code, 200)
         self.assertEqual(self.ticket()["has_thumbnail"], 0)
+
+    def test_validation_retry_counts_once(self):
+        body = {"query": "PASS-0001", "scan_id": "fba04f20-565d-4717-9e45-000000000001"}
+        def scan(_):
+            return self.client.post("/api/validate", json=body).json()["ticket"]["scans_today"]
+        with ThreadPoolExecutor(4) as pool:
+            self.assertEqual(list(pool.map(scan, range(8))), [1] * 8)
+        body["query"] = "PASS-0002"
+        self.assertEqual(self.client.post("/api/validate", json=body).status_code, 409)
+        body.update(query="cei-880001", scan_id="fba04f20-565d-4717-9e45-000000000002")
+        self.assertEqual(scan(None), 2)
 
     def test_scans_and_midnight(self):
         def scan(query):

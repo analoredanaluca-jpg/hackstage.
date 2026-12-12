@@ -91,6 +91,11 @@ CREATE TABLE IF NOT EXISTS ticket_scans (
     PRIMARY KEY (pass_id, scan_date)
 );
 
+CREATE TABLE IF NOT EXISTS scan_receipts (
+    scan_id TEXT PRIMARY KEY,
+    pass_id TEXT NOT NULL REFERENCES tickets(pass_id) ON DELETE CASCADE
+);
+
 CREATE TABLE IF NOT EXISTS sponsors (
     bit INTEGER PRIMARY KEY CHECK (bit BETWEEN 0 AND 62),
     name TEXT UNIQUE NOT NULL COLLATE NOCASE CHECK (length(trim(name)) > 0)

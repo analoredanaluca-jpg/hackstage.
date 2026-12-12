@@ -15,6 +15,7 @@ import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import net.sf.scuba.smartcards.CardServiceException
@@ -54,6 +55,7 @@ class FestivalNfcController(private val activity: ComponentActivity) {
     }
 
     fun enableCeiReaderMode(
+        server: String,
         mrzData: MrzData,
         onStatus: (String) -> Unit,
         onSuccess: (CeiReadResult) -> Unit,
@@ -77,6 +79,9 @@ class FestivalNfcController(private val activity: ComponentActivity) {
             putInt(NfcAdapter.EXTRA_READER_PRESENCE_CHECK_DELAY, 1000)
         }
         val session = readerSession
+        val stored = activity.lifecycleScope.async(Dispatchers.IO) {
+            GateApiClient.hasPortrait(server, mrzData.documentNumber)
+        }
         try {
             adapter.enableReaderMode(activity, { tag ->
                 if (session != readerSession) return@enableReaderMode
@@ -97,6 +102,7 @@ class FestivalNfcController(private val activity: ComponentActivity) {
                         if (session != readerSession) return@launch
                         readCeiTag(
                             card, mrzData, ::status,
+                            hasPortrait = { stored.await() },
                             onSuccess = { if (session == readerSession) onSuccess(it) },
                             onInterrupted = { if (session == readerSession) onInterrupted() },
                             onError = { if (session == readerSession) onError(it) }
@@ -114,10 +120,11 @@ class FestivalNfcController(private val activity: ComponentActivity) {
         }
     }
 
-    private fun readCeiTag(
+    private suspend fun readCeiTag(
         isoDep: IsoDep,
         mrzData: MrzData,
         onStatus: (String) -> Unit,
+        hasPortrait: suspend () -> Boolean,
         onSuccess: (CeiReadResult) -> Unit,
         onInterrupted: () -> Unit,
         onError: (String) -> Unit
@@ -179,8 +186,9 @@ class FestivalNfcController(private val activity: ComponentActivity) {
                 .trim()
             val summary = "$fullName | Doc: ${mrzInfo.documentNumber} | DOB: ${mrzInfo.dateOfBirth} | Nat: ${mrzInfo.nationality}"
 
-            progress("reading portrait")
-            val portrait = try {
+            val skipPortrait = mrzData.documentNumber.equals(mrzInfo.documentNumber, true) && hasPortrait()
+            val portrait = if (skipPortrait) null else try {
+                progress("reading portrait")
                 passportService.getInputStream(PassportService.EF_DG2, PassportService.DEFAULT_MAX_BLOCKSIZE).use { stream ->
                     val data = stream.readPortraitFile(stream.length) { percent ->
                         onStatus("Identity read. Keep still for the portrait ($percent%).")

@@ -4,7 +4,6 @@ import ipaddress
 import os
 from pathlib import Path
 import re
-import secrets
 import subprocess
 
 import httpx
@@ -16,22 +15,27 @@ UPSTREAM = "http://127.0.0.1:8000"
 PHOTO = re.compile(r"/api/tickets/[a-zA-Z0-9._-]{1,128}/photo")
 
 
-def prepare(ip):
+def prepare(ip, hostname=None):
     LOCAL.mkdir(mode=0o700, exist_ok=True)
-    key = LOCAL / "photo-key.txt"
-    if not key.exists():
-        with key.open("x") as f:
-            f.write(secrets.token_urlsafe(18))
-    cert = LOCAL / f"{ip}.pem"
-    private = LOCAL / f"{ip}.key"
+    host = hostname or ip
+    cert = LOCAL / f"{host}.pem"
+    private = LOCAL / f"{host}.key"
+    if private.exists() != cert.exists():
+        raise ValueError("Restore the missing certificate or private key before starting the gate")
     if not cert.exists():
+        san = f"DNS:{hostname}" if hostname else f"IP:{ip}"
         subprocess.run([
             "openssl", "req", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1",
-            "-nodes", "-x509", "-days", "90", "-subj", f"/CN={ip}",
-            "-addext", f"subjectAltName=IP:{ip}", "-addext", "extendedKeyUsage=serverAuth",
+            "-nodes", "-x509", "-days", "90", "-subj", f"/CN={host}",
+            "-addext", f"subjectAltName={san}", "-addext", "extendedKeyUsage=serverAuth",
             "-addext", "basicConstraints=critical,CA:FALSE", "-keyout", str(private),
             "-out", str(cert)
         ], check=True)
+    configure_android(host, cert)
+    return cert, private
+
+
+def configure_android(host, cert):
     android = LOCAL / "android"
     for folder in ("raw", "xml"):
         (android / "res" / folder).mkdir(parents=True, exist_ok=True)
@@ -39,7 +43,7 @@ def prepare(ip):
     (android / "res/xml/gate_network.xml").write_text(f"""<network-security-config>
     <base-config cleartextTrafficPermitted="true" />
     <domain-config>
-        <domain>{ip}</domain>
+        <domain includeSubdomains="false">{host}</domain>
         <trust-anchors><certificates src="@raw/gate_server" /></trust-anchors>
     </domain-config>
 </network-security-config>
@@ -48,7 +52,6 @@ def prepare(ip):
     <application android:usesCleartextTraffic="true" android:networkSecurityConfig="@xml/gate_network" />
 </manifest>
 """)
-    return cert, private, key
 
 
 def gateway(network):
@@ -65,7 +68,8 @@ def gateway(network):
         photo = method in ("GET", "PUT") and PHOTO.fullmatch(path)
         read = method == "GET" and (path in ("/health", "/api/tickets") or
                                     re.fullmatch(r"/api/band/[a-zA-Z0-9]{1,64}", path))
-        write = method == "POST" and path in ("/api/validate", "/api/bind", "/api/tickets/register")
+        write = method == "POST" and path in ("/api/validate", "/api/bind", "/api/tickets/register",
+                                               "/api/tickets/portrait-status")
         if not (photo or read or write):
             raise HTTPException(403)
         body = bytearray()
@@ -78,11 +82,9 @@ def gateway(network):
         transport = None
         target = UPSTREAM
         if photo:
-            # The loopback service runs without photo credentials. Use the existing
-            # authenticated handlers in-process, with the actual TLS request scheme.
+            # Keep the actual TLS scheme and expose only the gate's thumbnail handlers.
             transport = httpx.ASGITransport(app=photo_app)
             target = request.url.scheme + "://gate"
-            headers["X-Gate-Photo-Key"] = request.headers.get("X-Gate-Photo-Key", "")
         try:
             async with httpx.AsyncClient(transport=transport, trust_env=False) as client:
                 result = await client.request(method, target + path, headers=headers, content=bytes(body))
@@ -97,14 +99,16 @@ def gateway(network):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--interface", required=True, type=ipaddress.IPv4Interface)
+    parser.add_argument("--hostname", help="Existing mDNS hostname, e.g. hackstage-gate.local")
     parser.add_argument("--db", required=True, type=Path)
     args = parser.parse_args()
+    if args.hostname and not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,61}[a-z0-9]\.local", args.hostname):
+        parser.error("Use a .local hostname without scheme, port or path")
     if not args.db.is_file() or not args.interface.ip.is_private or args.interface.network.prefixlen < 16:
         parser.error("Provide the live database file and private LAN address with subnet prefix")
     os.umask(0o077)
     ip = str(args.interface.ip)
-    cert, private, key = prepare(ip)
+    cert, private = prepare(ip, args.hostname)
     os.environ["FESTIVAL_DB"] = str(args.db.resolve())
-    os.environ["FESTIVAL_PHOTO_KEY"] = key.read_text().strip()
     uvicorn.run(gateway(args.interface.network), host=ip, port=8443, proxy_headers=False,
                 ssl_certfile=str(cert), ssl_keyfile=str(private), access_log=False)
