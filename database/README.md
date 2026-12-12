@@ -1,0 +1,80 @@
+# Hackstage ticket management
+
+This folder contains the SQLite schema, FastAPI service, dashboard and sample data generators.
+The dashboard manages tickets, sponsor visits, ID thumbnails and precomputed fingerprints.
+
+## Quick start
+
+From the repository root in PowerShell, run these commands with Python 3.14.
+
+```powershell
+cd database
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe init_central_db.py
+.\.venv\Scripts\python.exe -m uvicorn api:app --host 127.0.0.1 --port 8000 --no-proxy-headers
+```
+
+Open [the dashboard](http://127.0.0.1:8000/) or [the API reference](http://127.0.0.1:8000/docs).
+Skip `init_central_db.py` to start empty. Otherwise it adds seven example tickets, three quests
+and a sample wristband. Use **Seed data** in the dashboard for synthetic thumbnails and fingerprints.
+For subsequent starts, run only the final command from this directory.
+
+The server migrates the adjacent `central.db` on startup. Set the environment variable
+`FESTIVAL_DB` to an alternate SQLite file before starting the process to use a separate sandbox.
+Back up existing databases before migrating. Keep live data and credentials out of Git.
+Set `FESTIVAL_SIGNING_KEY` to a private, persistent random secret shared by any wristband
+verifiers. Without it, the demo server generates a temporary key that changes on restart.
+
+## LAN access through Caddy
+
+Leave the FastAPI terminal running on loopback. In a second terminal in this folder run
+
+```powershell
+.\.venv\Scripts\python.exe proxy.py --ip 192.168.1.20
+```
+
+Replace `192.168.1.20` with the server's LAN address, then open `http://<LAN-IP>:8000/`.
+The proxy binds only to that interface address on port 8000 and forwards to `127.0.0.1:8000`.
+Direct access from this machine to its own address skips login. Other clients use HTTP Basic
+authentication with username `admin` and the generated password in `.proxy/password.txt`.
+Keep this file private. The password persists across restarts. Stop the proxy with Ctrl+C to turn off LAN access.
+
+The proxy uses plain HTTP, so only use it on a trusted network with demo data. For sensitive
+data, configure HTTPS before using the network login. Remote clients have full administrative access
+after login, including deletion and identity downloads. Browser requests must be same-origin.
+
+Caddy is installed locally in `.proxy` and excluded from version control. To set up another
+Windows x64 checkout, extract the [Caddy 2.11.9 Windows x64 release](https://github.com/caddyserver/caddy/releases/download/v2.11.9/caddy_2.11.9_windows_amd64.zip)
+to `.proxy` so that `.proxy/caddy.exe` exists. Append `--validate` to the proxy command to check the configuration.
+
+## Using the dashboard
+
+- To delete a user, open their ticket and select **Remove user**. Confirming deletes their ticket, wristband link, ID files, scan totals, sponsor visits and quest completions. Linked event rows keep their sequence, type, device and timestamp. Their pass ID, wristband ID and payload are cleared. Automatic registration does not reuse deleted pass numbers.
+- Under **Sponsors**, choose **Remove** on the sponsor's row. Confirming clears that bit from every ticket and detaches the sponsor from its quests. Quests, completions and other sponsor bits stay intact. The freed bit can be assigned again.
+- Both actions are permanent in the working database. The corresponding local routes are `DELETE /admin/tickets/{pass_id}` and `DELETE /admin/sponsors/{bit}`. The dashboard sends `expected_created_at` and `expected_name` respectively to detect stale records.
+- Select an attendee to edit their ticket. **Save ticket** applies the name, tier, status and guardian fields. Sponsor checkboxes, scans and file actions take effect individually. Use **Refresh data** for updates from other clients.
+- **Record scan** calls the existing `POST /api/validate` route. Each matched pass ID, ticket code or CEI counts once per request, including rejected attempts. Lookups in the table, unknown codes and wristband binding add no scans. `ticket_scans` keeps one counter per pass and Europe/Bucharest date. A new day starts at zero. Previous validation attempts were never recorded.
+- **Sponsors** assigns a stable bit from 0 to 62 per sponsor. One set bit means the attendee visited that sponsor. Sponsored quest completions set the bit. The migration imports past completions once. Tickets use `sponsor_bitmap` as a nonnegative SQLite integer. JavaScript clients should use `BigInt("0x" + ticket.sponsor_hex)` from the ticket list to preserve high bits.
+- **Seed data** creates up to 500 deterministic demo passes starting at DEMO-0001. Existing IDs, codes and CEIs are skipped. The avatars, fingerprints, visits and scan counts are synthetic. Demo passes appear in the same totals as other passes. To run the same seed from PowerShell, use `.\.venv\Scripts\python.exe seed.py --count 10`. The original seven-example dataset and quests remain available separately via `init_central_db.py`.
+
+## Identity data
+
+The attendee key is the existing ticket's `pass_id`. Each field in `ticket_identity` is optional.
+API clients must send `X-Festival-Admin: 1` for `/admin` requests in addition to any proxy credentials. Use GET, PUT or DELETE on the following resources.
+
+- `/admin/tickets/{pass_id}/thumbnail` accepts a raw JPEG, PNG, WebP or JPEG XL body up to 8 MiB and 24 megapixels. Upload the portrait crop. The server applies orientation, fits it within 256 × 256 pixels, and stores JPEG XL bytes without the original file. GET returns JPEG XL. Add `?preview=true` to retrieve PNG.
+- `/admin/tickets/{pass_id}/fingerprint` uses a JSON object with a `values` array of exactly 512 integers in −16…15. The dashboard also accepts a pasted JSON array or comma/space-separated integers. Each value takes five bits in two's complement. Value zero in the array occupies bits 0–4 of byte zero. The bit stream runs least significant bit first across 320 bytes. Supply a precomputed vector. There is no face detection, embedding generation or matching.
+
+The development backend checks loopback, host and browser origin on management routes.
+It has no individual user accounts or database encryption. Other local programs can access the data.
+Keep FastAPI on loopback behind the proxy and protect the database and backups.
+
+## Tests
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install httpx
+.\.venv\Scripts\python.exe -m unittest -v test_management
+```
+
+Tests create temporary SQLite databases and never seed the working database.
