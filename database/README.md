@@ -91,7 +91,11 @@ The attendee key is the existing ticket's `pass_id`. Each field in `ticket_ident
 API clients must send `X-Festival-Admin: 1` for `/admin` requests in addition to any proxy credentials. Use GET, PUT or DELETE on the following resources.
 
 - `/admin/tickets/{pass_id}/thumbnail` accepts a raw JPEG, PNG, WebP or JPEG XL body up to 8 MiB and 24 megapixels. Upload the portrait crop. The server applies orientation, fits it within 256 × 256 pixels, and stores JPEG XL bytes without the original file. GET returns JPEG XL. Add `?preview=true` to retrieve PNG.
-- `/admin/tickets/{pass_id}/fingerprint` uses a JSON object with a `values` array of exactly 512 integers in −16…15. The dashboard also accepts a pasted JSON array or comma/space-separated integers. Each value takes five bits in two's complement. Value zero in the array occupies bits 0–4 of byte zero. The bit stream runs least significant bit first across 320 bytes. Supply a precomputed vector. There is no face detection, embedding generation or matching.
+- `/admin/tickets/{pass_id}/fingerprint` accepts a `values` array of 512 integers in −16…15. The dashboard accepts a JSON array or comma/space-separated integers. Packing uses five-bit two’s complement, least significant bit first across 320 bytes. Manual entry alone cannot enable wristband verification.
+
+For the [optional research demo](../ANDROID.md), back up the database, install the updated requirements in the server virtual environment and restart both the API and HTTPS gateway. Startup creates `band_faces` automatically. The server keeps the packed reference, the encrypted wristband record and the per-band key in the same SQLite database. Restrict access to the database, its backups and the private gate network. The gate API has no device accounts. Never expose it publicly.
+
+Changing or deleting the dashboard fingerprint invalidates the associated key and record. Delete demo fingerprints and thumbnails after the session and erase or retire the physical bands. Camera probes are processed in memory. The initial cosine threshold of 0.45 is uncalibrated. Use synthetic data for testing and keep staff responsible for decisions.
 
 The development backend checks loopback, host and browser origin on management routes.
 It has no individual user accounts or database encryption. Other local programs can access the data.

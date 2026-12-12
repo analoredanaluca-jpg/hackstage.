@@ -22,6 +22,7 @@ import androidx.compose.ui.unit.dp
 import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 internal const val MAX_PORTRAIT_BYTES = 2 * 1024 * 1024
@@ -140,8 +141,11 @@ internal fun CheckInUiState.canStorePortrait(): Boolean {
         doc.equals(result.ticket?.ceiRef?.trim(), ignoreCase = true)
 }
 
+internal fun CheckInUiState.canEnrollFace() = validateResult?.supportsFace == true && ceiReadResult?.chipRead == true &&
+    apiBaseUrl.startsWith("https://") && canStorePortrait()
+
 @Composable
-internal fun PortraitReview(state: CheckInUiState, onMatch: () -> Unit, onCancel: () -> Unit) {
+internal fun PortraitReview(state: CheckInUiState, onMatch: (ByteArray?) -> Unit, onCancel: () -> Unit) {
     val ticket = state.validateResult?.ticket
     val chip = state.ceiReadResult?.portrait
     val context = LocalContext.current.applicationContext
@@ -152,6 +156,10 @@ internal fun PortraitReview(state: CheckInUiState, onMatch: () -> Unit, onCancel
         value = loadPhotos(context, server, ticket?.passId.orEmpty(), chip, state.canStorePortrait())
     }
     val review = state.state == CheckInState.PHOTO_REVIEW
+    val scope = rememberCoroutineScope()
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf("") }
+    val available = remember { ArcFace.available(context) }
     Column(
         Modifier.fillMaxWidth().then(if (review) Modifier.verticalScroll(rememberScrollState()) else Modifier),
         verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -166,17 +174,46 @@ internal fun PortraitReview(state: CheckInUiState, onMatch: () -> Unit, onCancel
             LinearProgressIndicator(Modifier.fillMaxWidth())
             Text("Checking the server photo…")
         } else {
-            val image = result.ticket ?: result.chip
+            val image = result.chip ?: result.ticket
             if (image != null) {
                 Image(image.asImageBitmap(), "Attendee portrait", Modifier.fillMaxWidth().height(if (review) 206.dp else 128.dp))
             }
             Text(result.message, color = if (result.failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
             if (result.failed && server.startsWith("https://")) {
-                OutlinedButton(onClick = { attempt++ }) { Text("Retry photo sync") }
+                OutlinedButton(enabled = !busy, onClick = { attempt++ }) { Text("Retry photo sync") }
             }
             if (review) {
                 Text("Compare the attendee with the original ID and the available photo before issuing a wristband.")
-                Button(onClick = onMatch, modifier = Modifier.fillMaxWidth()) {
+                if (state.canEnrollFace() && image != null && available) {
+                    val source = if (result.chip != null) "ID chip" else "saved ticket photo"
+                    Text("Optional research demo · Use the $source only with the guest’s consent. " +
+                        "A face template will be stored on the server and encrypted on the wristband.",
+                        style = MaterialTheme.typography.bodyMedium)
+                    OutlinedButton(enabled = !busy, modifier = Modifier.fillMaxWidth(), onClick = {
+                        busy = true
+                        error = ""
+                        scope.launch {
+                            try {
+                                val template = withContext(Dispatchers.Default) { ArcFace.embed(context, image) }
+                                onMatch(template)
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (_: FaceCaptureError) {
+                                error = "One clear face is needed. Continue without enrollment."
+                            } catch (_: Exception) {
+                                error = "Model unavailable. Continue without enrollment."
+                            } finally {
+                                busy = false
+                            }
+                        }
+                    }) { Text(if (busy) "Preparing template…" else "Match confirmed · Enroll face with consent") }
+                    if (error.isNotEmpty()) Text(error, color = MaterialTheme.colorScheme.error)
+                }
+                if (state.ceiReadResult?.chipRead == true && image != null && available &&
+                    state.canStorePortrait() && state.validateResult?.supportsFace != true) {
+                    Text("Face enrollment needs the updated gate server.", style = MaterialTheme.typography.bodySmall)
+                }
+                Button(enabled = !busy, onClick = { onMatch(null) }, modifier = Modifier.fillMaxWidth()) {
                     Text(if (result.failed) "Match confirmed · Continue without sync" else "Match confirmed · Continue")
                 }
             }

@@ -112,8 +112,14 @@ Manual entry always validates a ticket. Test a UID with the band request above o
 
 ## Boundary for future check-in work
 
-The current scanner never calls `POST /api/bind`. That endpoint associates a physical wristband UID with a pass, marks it checked in, logs the event and returns an `nfc_payload` to write onto the tag. Treat binding as a separate, explicitly authorized workflow. Before implementing it, plan recovery for a successful database update followed by a failed NFC write. Keep guardian verification intact. Use GET /health for connectivity tests.
+Guest check-in calls `POST /api/bind` to bind a physical wristband UID to a pass and receive the signed `nfc_payload`. The wristband scanner only looks up the binding. Use repair after a successful bind followed by an interrupted write.
 
+## Optional face records
+
+On the updated API, `/api/validate` supplies `ticket.face_model` as `buffalo_l-r50-int5-v1`. Both new routes require POST through the HTTPS gateway. Binary fields use standard Base64.
+
+- `/api/band/face-bind` takes the normal binding fields plus `model`, `face_int5` and `ticket_capacity` in UTF-8 bytes after reserving NDEF overhead, the face record and a future brand stamp. Scale each 512-vector by its maximum absolute value to ±15 and pack signed five-bit values LSB first. A successful transaction stores the 320-byte vector and returns the signed ticket and `face_record`. Write the ticket first and the external type `hackstage:face1` second. Its 348-byte payload combines a 12-byte nonce, AES-GCM ciphertext and a 16-byte tag. Repair returns the same encrypted record.
+- `/api/band/face-verify` accepts `model`, `pass_id`, `wristband_uid`, `face_record` and a packed camera `probe`. It checks the active binding and returns a boolean `similar`. A 409 means the reference or binding is stale or invalid. Neither verification nor repair counts a scan.
 
 ## AI handoff — read brand visits from NFC (v1)
 

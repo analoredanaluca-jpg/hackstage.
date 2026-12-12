@@ -1,5 +1,6 @@
 package com.example.memelcscanare
 
+import okhttp3.ConnectionPool
 import okhttp3.Dns
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -23,6 +24,8 @@ internal val gateClient = OkHttpClient.Builder()
         }
     })
     .followRedirects(false)
+    // Drop idle connections before the gateway's keep-alive timeout during camera/NFC pauses.
+    .connectionPool(ConnectionPool(5, 3, TimeUnit.SECONDS))
     .retryOnConnectionFailure(false)
     .connectTimeout(2500, TimeUnit.MILLISECONDS)
     .build()

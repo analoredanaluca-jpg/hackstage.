@@ -45,6 +45,8 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.painter.BitmapPainter
 import com.example.memelcscanare.loadPhotos
 import com.example.memelcscanare.NfcStandby
+import com.example.memelcscanare.ArcFace
+import com.example.memelcscanare.FaceCheck
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.layout.ContentScale
@@ -107,6 +109,7 @@ class MainActivity : ComponentActivity() {
     private val status = mutableStateOf(ScanStatus.Waiting)
     private var photo by mutableStateOf<Painter?>(null)
     private var photoStatus by mutableStateOf("")
+    private var faceCheck by mutableStateOf<FaceCheck?>(null)
     private var counting by mutableStateOf(false)
     private var scansToday by mutableStateOf<Int?>(null)
     private val ticket = mutableStateOf<TicketHolder?>(null)
@@ -282,6 +285,7 @@ class MainActivity : ComponentActivity() {
         currentLookup?.cancel()
         currentLookup = null
         ticket.value = null
+        faceCheck = null
         photo = null
         photoStatus = ""
         queued = false
@@ -298,6 +302,7 @@ class MainActivity : ComponentActivity() {
         currentLookup = lifecycleScope.launch {
             val result = source.scan(input, offline = online == false, onMatch = { match ->
                 ticket.value = match.holder
+                faceCheck = input.faceCheck(source.server, match)?.takeIf { ArcFace.available(applicationContext) }
                 status.value = match.status
                 counting = match.holder != null && online != false
                 timer.postDelayed(clearTicket, 10_000L)
@@ -480,6 +485,11 @@ class MainActivity : ComponentActivity() {
                     )
                 }
                 TicketScreen(
+                    onVerify = faceCheck?.let { check ->
+                        {
+                            if (faceCheck === check && !counting) startActivity(check.intent(this@MainActivity))
+                        }
+                    },
                     onBrand = { resetTicket(); brandResult = ""; brandOpen = true },
                     holder = ticket.value,
                     photo = photo,
@@ -536,6 +546,7 @@ fun TicketScreen(
     holder: TicketHolder?,
     onNextTicket: () -> Unit,
     onPauseScanner: () -> Unit = {},
+    onVerify: (() -> Unit)? = null,
     syncLabel: String = "",
     rejected: Int = 0,
     pending: Int = 0,
@@ -630,6 +641,13 @@ fun TicketScreen(
                     TicketField(stringResource(R.string.holder_name), holder?.name.orEmpty())
                     TicketField(stringResource(R.string.pass_id), holder?.passId.orEmpty())
                     TicketField(stringResource(R.string.ticket_type), holder?.ticketType.orEmpty())
+                    if (onVerify != null) {
+                        Button(onClick = onVerify, enabled = !counting, modifier = Modifier.fillMaxWidth()) {
+                            Text("Verifică fața")
+                        }
+                    } else if (status == ScanStatus.Active) {
+                        Text("Verificare facială indisponibilă", style = MaterialTheme.typography.bodySmall)
+                    }
                 }
                 if (status != ScanStatus.Waiting) {
                     Spacer(Modifier.height(16.dp))

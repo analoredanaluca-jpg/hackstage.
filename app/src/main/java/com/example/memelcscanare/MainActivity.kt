@@ -175,6 +175,7 @@ class MainActivity : ComponentActivity() {
                                 val passId = ticket?.passId?.ifBlank { uiState.scannedQuery }
                                     ?: uiState.scannedQuery
                                 nfcController.enableWristbandWriterMode(
+                                    faceTemplate = uiState.faceTemplate,
                                     baseUrl = uiState.apiBaseUrl,
                                     passId = passId,
                                     guardianOverride = uiState.guardianOverride,

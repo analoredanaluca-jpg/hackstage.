@@ -114,6 +114,7 @@ object GateApiClient {
             needsGuardian = needsGuardian,
             reason = reason,
             ticket = ticket,
+            supportsFace = ticketJson?.optString("face_model") == FACE_MODEL,
             isHttpError = false
         )
     }
@@ -123,7 +124,9 @@ object GateApiClient {
         passId: String,
         wristbandUid: String,
         deviceId: String = "SCANNER-1",
-        guardianOverride: Boolean = false
+        guardianOverride: Boolean = false,
+        faceTemplate: ByteArray? = null,
+        ticketCapacity: Int = 0
     ): BindResult {
         val cleanUrl = normalizeBaseUrl(baseUrl)
         val payload = JSONObject().apply {
@@ -131,9 +134,16 @@ object GateApiClient {
             put("wristband_uid", wristbandUid)
             put("device_id", deviceId)
             put("guardian_override", guardianOverride)
+            if (faceTemplate != null) {
+                require(cleanUrl.startsWith("https://") && faceTemplate.size == 320)
+                put("model", FACE_MODEL)
+                put("face_int5", faceTemplate.b64())
+                put("ticket_capacity", ticketCapacity)
+            }
         }
 
-        val response = postJson("$cleanUrl/api/bind", payload, timeoutMs = 4000)
+        val route = if (faceTemplate == null) "/api/bind" else "/api/band/face-bind"
+        val response = postJson(cleanUrl + route, payload, timeoutMs = 4000)
         val isError = response.optBoolean("_http_error", false)
         val ok = !isError && response.optBoolean("ok", false)
         val returnedPassId = response.optString("pass_id", passId)
@@ -141,8 +151,10 @@ object GateApiClient {
         val nfcPayload = response.optString("nfc_payload", "")
         val message = if (ok) {
             "Wristband bound and checked in"
+        } else if (faceTemplate != null && response.optInt("_http_status") in listOf(403, 404, 405)) {
+            "Face enrollment unavailable. Check the API and gateway version."
         } else {
-            response.optString("detail", response.optString("message", "Bind failed"))
+            response.opt("detail") as? String ?: response.optString("message", "Bind failed")
         }
 
         return BindResult(
@@ -150,6 +162,7 @@ object GateApiClient {
             passId = returnedPassId,
             wristbandUid = returnedUid,
             nfcPayload = nfcPayload,
+            faceRecord = response.optString("face_record", ""),
             message = message
         )
     }

@@ -38,6 +38,9 @@ android {
         }
     }
 
+    // Local research assets only. Never include these weights in the release APK.
+    sourceSets.getByName("debug").assets.srcDir("face-models")
+    sourceSets.getByName("androidTest").assets.srcDir("face-test-assets")
     defaultConfig.buildConfigField("String", "GATE_URL", "\"\"")
     buildTypes {
         debug {
@@ -61,6 +64,7 @@ android {
 }
 
 dependencies {
+    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.24.3")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.activity.compose)

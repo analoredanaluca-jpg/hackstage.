@@ -1,7 +1,5 @@
 package com.example.memelcscanare
 
-import android.nfc.NdefMessage
-import android.nfc.NdefRecord
 import android.nfc.NfcAdapter
 import android.nfc.Tag
 import android.nfc.tech.IsoDep
@@ -237,7 +235,8 @@ class FestivalNfcController(private val activity: ComponentActivity) {
                 fullName = fullName,
                 dateOfBirth = mrzInfo.dateOfBirth,
                 nationality = mrzInfo.nationality,
-                portrait = portrait
+                portrait = portrait,
+                chipRead = true
             )
 
             Log.d("FestivalNfc", "CEI completed in ${SystemClock.elapsedRealtime() - start} ms, portrait=${portrait != null}")
@@ -261,6 +260,7 @@ class FestivalNfcController(private val activity: ComponentActivity) {
     }
 
     fun enableWristbandWriterMode(
+        faceTemplate: ByteArray?,
         baseUrl: String,
         passId: String,
         guardianOverride: Boolean,
@@ -285,7 +285,7 @@ class FestivalNfcController(private val activity: ComponentActivity) {
                 writingBand = true
                 try {
                     bindAndWriteWristbandTag(
-                        tag, baseUrl, passId, guardianOverride, session,
+                        tag, baseUrl, passId, guardianOverride, session, faceTemplate,
                         onBoundAndWritten = { if (session == readerSession) onBoundAndWritten(it) },
                         onError = { if (session == readerSession) onError(it) }
                     )
@@ -305,6 +305,7 @@ class FestivalNfcController(private val activity: ComponentActivity) {
         passId: String,
         guardianOverride: Boolean,
         session: Int,
+        faceTemplate: ByteArray?,
         onBoundAndWritten: (BindResult) -> Unit,
         onError: (String) -> Unit
     ) {
@@ -328,9 +329,15 @@ class FestivalNfcController(private val activity: ComponentActivity) {
                 formatable.connect()
             }
 
+            val capacity = ndef?.let { faceTicketCapacity(it.maxSize) } ?: 0
+            if (faceTemplate != null && (ndef == null || capacity <= 0)) {
+                postError(onError, "Face enrollment needs a formatted, writable NTAG215 or larger. No binding made.")
+                return
+            }
             if (session != readerSession) return
-            // Call POST /api/bind while tag is connected so we get the signed nfc_payload
             val bindResult = GateApiClient.bindWristbandBlocking(
+                faceTemplate = faceTemplate,
+                ticketCapacity = capacity,
                 baseUrl = baseUrl,
                 passId = passId,
                 wristbandUid = uidHex,
@@ -350,8 +357,12 @@ class FestivalNfcController(private val activity: ComponentActivity) {
                 postError(onError, "Unexpected binding response. Inspect the wristband before continuing.")
                 return
             }
-            val ndefRecord = NdefRecord.createTextRecord("en", payloadToWrite)
-            val ndefMessage = NdefMessage(arrayOf(ndefRecord))
+            val face = decodeRecord(bindResult.faceRecord)
+            if ((face != null) != (faceTemplate != null)) {
+                postError(onError, "Face record not confirmed. Inspect this band before continuing.")
+                return
+            }
+            val ndefMessage = bandMessage(payloadToWrite, face)
 
             if (ndef != null) {
                 if (ndef.maxSize < ndefMessage.toByteArray().size) {
@@ -367,7 +378,7 @@ class FestivalNfcController(private val activity: ComponentActivity) {
                 formatable?.format(ndefMessage)
             }
 
-            val finalResult = bindResult.copy(nfcPayload = payloadToWrite)
+            val finalResult = bindResult.copy(faceRecord = "")
             mainHandler.post { onBoundAndWritten(finalResult) }
         } catch (e: Exception) {
             postError(

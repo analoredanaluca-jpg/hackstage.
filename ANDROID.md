@@ -27,6 +27,23 @@ Deploy the updated API and HTTPS gateway together. Without the repair endpoint, 
 2. When the NFC prompt appears, rest the phone’s NFC antenna over the ID and hold both still. The first authentication reply can take up to a minute. When no thumbnail is on file, keep the card in place while the portrait percentage advances. A saved thumbnail lets the app skip this step.
 3. If contact breaks, the reader starts one fresh NFC session using the same MRZ. Lift and replace the card if the phone is waiting for it. After a second interruption, choose **Retry NFC** to start again without the camera. If the printed values differ from the ones on screen, use **Rescan MRZ**. Ticket lookup runs after the chip read. A lookup error can be retried without reading the chip again.
 
+## Optional one-to-one face comparison
+
+The debug build supports the [InsightFace buffalo_l models](https://github.com/deepinsight/insightface/blob/master/server/docs/user-guide.md) for non-commercial research. From the repository root, run these commands with Python 3.11 or newer.
+
+```powershell
+python tools/prepare_face_models.py --non-commercial-research
+.\gradlew.bat assembleDebug
+```
+
+The script checks the archive SHA-256 and extracts SCRFD and ArcFace R50 into the ignored `app/face-models/` directory. Release builds exclude these models. Install the updated [API and gateway](database/README.md) together on a trusted isolated network.
+
+1. Read the electronic ID and compare the person with the displayed portrait. With the guest’s consent, select **Match confirmed · Enroll face with consent**. The app uses the chip photo when available, otherwise the saved ticket thumbnail after a matching chip read. The ordinary **Continue** action skips enrollment.
+2. Hold a formatted, writable NTAG215 or larger still until verified. If contact breaks after binding, inspect and repair that same band.
+3. Scan the enrolled band, choose **Verifică fața** and frame one consenting guest in the rear camera. Tap **Compară cu brățara**. The phone sends a quantized vector over HTTPS and discards the frame. The comparison requires the server. It provides no liveness detection. Always review the ID manually.
+
+For emulator tests, place two different synthetic portraits at `app/face-test-assets/sample1.jpg` and `sample2.jpg`. Use the `faceFixture=true` instrumentation argument only with a fresh seeded test gateway at `https://127.0.0.1:18443`. This binds PASS-0001. Use `emptyCamera=true` only with an empty emulated camera and camera permission granted.
+
 ## Use the mDNS gate
 
 The default endpoint is `https://hackstage-gate.local:8443`. If Android cannot resolve this hostname on the hotspot, the client tries 10.59.92.224 with the same hostname and certificate checks. For a self-signed debug server, verify the SHA-256 fingerprint with the operator and copy **only** the public certificate to the workstation. In the database directory with its virtual environment active, generate the ignored debug configuration before building.

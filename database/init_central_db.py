@@ -84,6 +84,20 @@ CREATE TABLE IF NOT EXISTS ticket_identity (
         (typeof(face_int5) = 'blob' AND length(face_int5) = 320))
 );
 
+CREATE TABLE IF NOT EXISTS band_faces (
+    pass_id TEXT PRIMARY KEY REFERENCES ticket_identity(pass_id) ON DELETE CASCADE,
+    wristband_uid TEXT NOT NULL UNIQUE REFERENCES wristbands(wristband_uid) ON DELETE CASCADE,
+    key_bytes BLOB NOT NULL CHECK(length(key_bytes) = 32),
+    sealed BLOB NOT NULL CHECK(length(sealed) = 348)
+);
+
+CREATE TRIGGER IF NOT EXISTS invalidate_band_face
+AFTER UPDATE OF face_int5 ON ticket_identity
+WHEN NEW.face_int5 IS NOT OLD.face_int5
+BEGIN
+    DELETE FROM band_faces WHERE pass_id = OLD.pass_id;
+END;
+
 CREATE TABLE IF NOT EXISTS ticket_scans (
     pass_id TEXT NOT NULL REFERENCES tickets(pass_id) ON DELETE CASCADE,
     scan_date TEXT NOT NULL,

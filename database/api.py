@@ -7,11 +7,13 @@ import time
 import uuid
 from datetime import datetime
 from pathlib import Path
-from fastapi import FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
+from typing import Literal
+import face
 
 from admin import router
 from admission import bind_band, create_ticket
@@ -70,6 +72,20 @@ class BindRequest(BaseModel):
     wristband_uid: str
     device_id: str = "SCANNER-1"
     guardian_override: bool = False
+
+
+class FaceBindRequest(BindRequest):
+    model: Literal["buffalo_l-r50-int5-v1"]
+    face_int5: str
+    ticket_capacity: int = Field(ge=1, le=65535)
+
+
+class FaceVerifyRequest(BaseModel):
+    model: Literal["buffalo_l-r50-int5-v1"]
+    pass_id: str
+    wristband_uid: str
+    face_record: str
+    probe: str
 
 
 class CustomizeRequest(BaseModel):
@@ -167,6 +183,7 @@ def validate_ticket(req: ValidateRequest):
         count = conn.execute("SELECT scan_count FROM ticket_scans WHERE pass_id=? AND scan_date=?",
                              (t["pass_id"], day)).fetchone()
         t["scans_today"] = count[0] if count else 0
+        t["face_model"] = face.MODEL
     if t["status"] == "REFUNDED" or t["status"] == "BLOCKED":
         return {"allowed": False, "needs_guardian": False, "reason": f"Ticket status is {t['status']}", "ticket": t}
 
@@ -187,13 +204,41 @@ def validate_ticket(req: ValidateRequest):
 
 @app.post("/api/bind")
 def bind_wristband(req: BindRequest):
+    return issue_wristband(req)
+
+
+def require_local_gateway(request: Request):
+    if not request.client or request.client.host not in ("127.0.0.1", "::1") or "origin" in request.headers:
+        raise HTTPException(403, "Use the HTTPS gate gateway.")
+
+
+@app.post("/api/band/face-bind", dependencies=[Depends(require_local_gateway)])
+def bind_face(req: FaceBindRequest):
+    # A separate route prevents old servers silently binding without a template.
+    return issue_wristband(req, face.vector(req.face_int5))
+
+
+def issue_wristband(req, packed=None):
     with transaction() as conn:
         t = conn.execute("SELECT * FROM tickets WHERE pass_id = ?", (req.pass_id,)).fetchone()
         if not t:
             raise HTTPException(status_code=404, detail="Pass not found")
+        result = signed_band(req.pass_id, t["age_band"], t["tier"], req.wristband_uid)
+        if packed is not None and len(result["nfc_payload"].encode()) > req.ticket_capacity:
+            raise HTTPException(409, "Not enough space. Use a larger wristband.")
         bind_band(conn, t, req.wristband_uid, req.device_id, req.guardian_override)
+        if packed is not None:
+            result["face_record"] = face.enroll(conn, t["pass_id"], req.wristband_uid, packed)
+        return result
 
-    return signed_band(req.pass_id, t["age_band"], t["tier"], req.wristband_uid)
+
+@app.post("/api/band/face-verify", dependencies=[Depends(require_local_gateway)])
+def verify_face(req: FaceVerifyRequest):
+    conn = get_connection()
+    try:
+        return {"similar": face.verify(conn, req.pass_id, req.wristband_uid, req.face_record, req.probe)}
+    finally:
+        conn.close()
 
 
 @app.post("/api/band/repair")
@@ -202,8 +247,9 @@ def repair_band(req: RepairRequest):
     conn = get_connection()
     try:
         row = conn.execute("""
-            SELECT w.wristband_uid, w.state, t.pass_id, t.tier, t.age_band, t.status
+            SELECT w.wristband_uid, w.state, t.pass_id, t.tier, t.age_band, t.status, f.sealed
             FROM wristbands w JOIN tickets t ON t.pass_id = w.pass_id
+            LEFT JOIN band_faces f ON f.pass_id=t.pass_id AND f.wristband_uid=w.wristband_uid
             WHERE UPPER(w.wristband_uid) = ?
         """, (req.wristband_uid.strip().upper(),)).fetchone()
     finally:
@@ -212,7 +258,10 @@ def repair_band(req: RepairRequest):
         raise HTTPException(404, "No binding found for this wristband.")
     if row["state"] != "ACTIVE" or row["status"] != "CHECKED_IN":
         raise HTTPException(409, f"Band {row['state']}, ticket {row['status']}. Check the dashboard.")
-    return signed_band(row["pass_id"], row["age_band"], row["tier"], row["wristband_uid"])
+    result = signed_band(row["pass_id"], row["age_band"], row["tier"], row["wristband_uid"])
+    if row["sealed"] is not None:
+        result["face_record"] = face.encode(row["sealed"])
+    return result
 
 
 @app.get("/api/band/{wristband_uid}")

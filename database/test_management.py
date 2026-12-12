@@ -210,6 +210,48 @@ class ManagementTest(unittest.TestCase):
         self.assertEqual(self.ticket("PASS-0006")["sponsor_bitmap"], 2)
         self.assertEqual(self.ticket("PASS-0006")["wristband_uid"], "04A1B2C3D4")
 
+    def test_face_band_round_trip(self):
+        from face import encode, MODEL
+        from identity import pack_int5
+        bind = "/api/band/face-bind"
+        compare = "/api/band/face-verify"
+        uid = "04AA11BB22CC33"
+        common = dict(pass_id="PASS-0001", wristband_uid=uid, model=MODEL)
+        vector = encode(pack_int5([15, -12] * 256))
+        form = dict(common, face_int5=vector, ticket_capacity=68)
+        c = self.client
+        before = self.ticket()
+        self.assertEqual(c.post(bind, json=form, headers={"Origin": "https://example.org"}).status_code, 403)
+        for invalid in ("?", encode(bytes(320)), encode(bytes(319)), encode(pack_int5([-16]*512))):
+            self.assertEqual(c.post(bind, json=dict(form, face_int5=invalid)).status_code, 422)
+        self.assertEqual(c.post(bind, json=dict(form, ticket_capacity=16)).status_code, 409)
+        self.assertEqual(self.ticket(), before)
+        issued = c.post(bind, json=form).json()
+        record = issued["face_record"]
+        self.assertNotIn(vector, record)
+        self.assertNotIn(record, c.get("/api/tickets").text)
+        self.assertNotIn(vector, c.get("/admin/events").text)
+        self.assertEqual(c.post(bind, json=form).status_code, 409)
+        def repair():
+            return c.post("/api/band/repair", json=common).json()
+        self.assertEqual(issued, repair())
+        probe = dict(common, face_record=record, probe=vector)
+        self.assertEqual(c.post(compare, json=probe).json(), {"similar": True})
+        opposite = encode(pack_int5([-15, 12] * 256))
+        self.assertEqual(c.post(compare, json=dict(probe, probe=opposite)).json(), {"similar": False})
+        for invalid in (dict(wristband_uid="BAD"), dict(pass_id="PASS-0002"), dict(face_record=encode(bytes(348)))):
+            self.assertEqual(c.post(compare, json=probe | invalid).status_code, 409)
+        self.assertEqual(c.post(compare, json=dict(probe, probe="!")).status_code, 422)
+        self.assertEqual(self.ticket()["scans_today"], before["scans_today"])
+        with self.db.transaction() as conn:
+            conn.execute("UPDATE wristbands SET state='LOST' WHERE pass_id='PASS-0001'")
+        self.assertEqual(c.post(compare, json=probe).status_code, 409)
+        with self.db.transaction() as conn:
+            conn.execute("UPDATE wristbands SET state='ACTIVE' WHERE pass_id='PASS-0001'")
+        self.assertEqual(c.delete("/admin/tickets/PASS-0001/fingerprint").status_code, 200)
+        self.assertNotIn("face_record", repair())
+        self.assertEqual(c.post(compare, json=probe).status_code, 409)
+
     def test_int5_round_trip(self):
         route = "/admin/tickets/PASS-0001/fingerprint"
         values = list(range(-16, 16)) * 16

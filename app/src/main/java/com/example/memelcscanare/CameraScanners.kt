@@ -166,7 +166,8 @@ fun MrzScannerView(
 }
 
 @Composable
-private fun CameraAnalysisPreview(
+internal fun CameraAnalysisPreview(
+    onError: () -> Unit = {},
     onAnalyze: (ImageProxy) -> Unit
 ) {
     val context = LocalContext.current
@@ -196,7 +197,10 @@ private fun CameraAnalysisPreview(
                     camera.bindToLifecycle(
                         lifecycleOwner, CameraSelector.DEFAULT_BACK_CAMERA, preview, analysis
                     )
-                }.onFailure { android.util.Log.e("CameraScanner", "Camera binding failed", it) }
+                }.onFailure {
+                    android.util.Log.e("CameraScanner", "Camera binding failed", it)
+                    onError()
+                }
             }
         }, ContextCompat.getMainExecutor(context))
 

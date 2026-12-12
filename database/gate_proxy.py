@@ -70,7 +70,8 @@ def gateway(network):
                                     re.fullmatch(r"/api/band/[a-zA-Z0-9]{1,64}", path))
         write = method == "POST" and path in ("/api/validate", "/api/bind", "/api/tickets/register",
                                                "/api/tickets/portrait-status", "/api/band/repair")
-        if not (photo or read or write):
+        face = method == "POST" and path in ("/api/band/face-bind", "/api/band/face-verify")
+        if not (photo or read or write or (face and request.url.scheme == "https")):
             raise HTTPException(403)
         body = bytearray()
         limit = 2 * 1024 * 1024 if photo else 16384

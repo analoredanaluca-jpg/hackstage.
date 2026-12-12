@@ -1,5 +1,7 @@
 database/*.db*
 database/.proxy/
+/app/face-models/
+/app/face-test-assets/
 database/.venv/
 **/.env
 __pycache__/

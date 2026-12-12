@@ -10,7 +10,7 @@ import com.example.scannermemelc.isBrandRecord
 import org.json.JSONObject
 import java.io.IOException
 
-internal data class BandBinding(val uid: String, val passId: String, val payload: String) {
+internal data class BandBinding(val uid: String, val passId: String, val payload: String, val face: NdefRecord? = null) {
     fun matches(tagUid: String): Boolean {
         val fields = payload.split('|')
         return uid.equals(tagUid, true) && uid.isNotBlank() && passId.isNotBlank() &&
@@ -34,7 +34,7 @@ internal fun getRepairBinding(server: String, uid: String): BandBinding {
                 409 -> throw BandProblem(json.optString("detail", "Inactive wristband. Check the dashboard."))
                 200 -> {
                     val binding = BandBinding(json.getString("wristband_uid"), json.getString("pass_id"),
-                        json.getString("nfc_payload"))
+                        json.getString("nfc_payload"), decodeRecord(json.optString("face_record", "")))
                     if (json.optBoolean("ok") && binding.matches(uid)) return binding
                 }
             }
@@ -78,7 +78,7 @@ internal fun localBandStatus(uid: String, message: NdefMessage?): String {
     val records = message?.records.orEmpty()
     val first = records.firstOrNull()
     val ticket = when {
-        first == null || isBrandRecord(first) -> ""
+        first == null || isBrandRecord(first) || isFaceRecord(first) -> ""
         else -> ticketText(first)
     }
     val fields = ticket.orEmpty().split('|')
@@ -97,14 +97,19 @@ internal fun localBandStatus(uid: String, message: NdefMessage?): String {
             " · Check brand data at the desk"
         else -> " · Brand record present"
     }
-    return status + visits
+    val faces = records.filter(::isFaceRecord)
+    return status + visits + when {
+        faces.isEmpty() -> ""
+        faces.size == 1 && faces.first().payload.size == SEALED_SIZE -> " · Face record present"
+        else -> " · Invalid face record"
+    }
 }
 
 internal fun planRepair(binding: BandBinding, message: NdefMessage?, capacity: Int?, writable: Boolean): BandReport {
     val records = message?.records.orEmpty().toMutableList()
     val first = records.firstOrNull()
     val old = when {
-        first == null || isBrandRecord(first) -> ""
+        first == null || isBrandRecord(first) || isFaceRecord(first) -> ""
         else -> ticketText(first) ?: return BandReport("Unrecognized first record. Inspect the band at the desk.")
     }
     val fields = old.split('|')
@@ -114,13 +119,19 @@ internal fun planRepair(binding: BandBinding, message: NdefMessage?, capacity: I
     if (fields.size >= 4 && fields[3].isNotBlank() && !fields[3].equals(binding.uid, true)) {
         return BandReport("The stored UID belongs to another card. Check the binding at the desk.")
     }
-    if (old == binding.payload && first?.tnf == NdefRecord.TNF_WELL_KNOWN && first.payload[0] >= 0) {
+    val faces = records.filter(::isFaceRecord)
+    val restoreFace = binding.face != null && faces.singleOrNull() != binding.face
+    if (!restoreFace && old == binding.payload && first?.tnf == NdefRecord.TNF_WELL_KNOWN && first.payload[0] >= 0) {
         return BandReport("Ticket matches the server. " + if (writable) "No repair needed." else
             "Read-only band. Replace it if more writes are needed.", verified = true)
     }
     if (!writable) return BandReport("Read-only band. Request a replacement at the desk.")
     val ticket = NdefRecord.createTextRecord("en", binding.payload)
-    if (first == null || isBrandRecord(first)) records.add(0, ticket) else records[0] = ticket
+    if (first == null || isBrandRecord(first) || isFaceRecord(first)) records.add(0, ticket) else records[0] = ticket
+    if (restoreFace) {
+        records.removeAll(::isFaceRecord)
+        records.add(requireNotNull(binding.face))
+    }
     val updated = NdefMessage(records.toTypedArray())
     if (capacity != null && updated.byteArrayLength > capacity) {
         return BandReport("Too small. Repair needs ${updated.byteArrayLength} bytes. Use a larger wristband.")
@@ -131,7 +142,8 @@ internal fun planRepair(binding: BandBinding, message: NdefMessage?, capacity: I
         fields.size < 5 -> "Incomplete or legacy ticket. Repair will restore the signed ticket."
         else -> "Outdated ticket. Repair will refresh the signed ticket."
     }
-    return BandReport(diagnosis + if (records.size > 1) " Other records will be kept." else "",
+    val summary = if (restoreFace) "Restore the signed ticket and encrypted face record." else diagnosis
+    return BandReport(summary + if (records.size > 1) " Other records will be kept." else "",
         RepairPlan(binding, message, updated, capacity == null))
 }
 

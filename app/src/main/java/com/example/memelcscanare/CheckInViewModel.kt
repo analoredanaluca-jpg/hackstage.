@@ -388,9 +388,9 @@ class CheckInViewModel : ViewModel() {
         }
     }
 
-    fun confirmPhotoMatch() {
+    fun confirmPhotoMatch(template: ByteArray? = null) {
         history.clear()
-        _uiState.update { it.afterPhotoMatch() }
+        _uiState.update { it.afterPhotoMatch(template) }
     }
 
     fun onWristbandBoundAndWritten(bindResult: BindResult) {
@@ -398,6 +398,7 @@ class CheckInViewModel : ViewModel() {
         _uiState.update {
             it.copy(
                 state = CheckInState.BOUND_CONFIRMATION,
+                faceTemplate = null,
                 bindResult = bindResult,
                 isLoading = false,
                 errorMessage = if (bindResult.ok) null else bindResult.message

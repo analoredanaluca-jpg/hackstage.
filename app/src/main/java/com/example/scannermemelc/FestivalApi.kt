@@ -6,6 +6,10 @@ import android.nfc.tech.Ndef
 import com.example.memelcscanare.gateJson
 import com.example.memelcscanare.gateClient
 import okhttp3.OkHttpClient
+import com.example.memelcscanare.BandBinding
+import com.example.memelcscanare.FaceCheck
+import com.example.memelcscanare.SEALED_SIZE
+import com.example.memelcscanare.isFaceRecord
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -26,7 +30,14 @@ internal fun validServer(value: String): Boolean = runCatching {
         uri.path.isEmpty() && (uri.port == -1 || uri.port in 1..65535)
 }.getOrDefault(false)
 
-internal data class Lookup(val query: String? = null, val uid: String? = null)
+internal data class Lookup(val query: String? = null, val uid: String? = null, val face: BandBinding? = null) {
+    fun faceCheck(server: String, result: ResultCard): FaceCheck? {
+        val binding = face ?: return null
+        if (result.status != ScanStatus.Active || result.holder?.passId != binding.passId ||
+            uid == null || !binding.matches(uid) || !server.startsWith("https://")) return null
+        return FaceCheck(server, binding.passId, uid, binding.face?.payload ?: return null)
+    }
+}
 internal data class ResultCard(
     val status: ScanStatus,
     val holder: TicketHolder? = null,
@@ -38,7 +49,10 @@ internal data class ResultCard(
 internal fun readTag(tag: Tag): Lookup {
     val uid = tag.id?.joinToString("") { "%02X".format(it) }?.ifEmpty { null }
 
-    val records = Ndef.get(tag)?.cachedNdefMessage?.records.orEmpty()
+    return bandLookup(uid, Ndef.get(tag)?.cachedNdefMessage?.records.orEmpty())
+}
+
+internal fun bandLookup(uid: String?, records: Array<out NdefRecord>): Lookup {
     val text = records.firstNotNullOfOrNull { record ->
         val bytes = record.payload
         val decoded = when {
@@ -59,7 +73,13 @@ internal fun readTag(tag: Tag): Lookup {
     // A signed band payload is not a ticket query. Look up the physical UID.
     return if (text != null && text.matches(Regex("[A-Za-z0-9._-]{1,128}"))) {
         Lookup(query = text, uid = uid)
-    } else Lookup(uid = uid)
+    } else {
+        val face = records.filter(::isFaceRecord).singleOrNull()?.takeIf { it.payload.size == SEALED_SIZE }
+        val binding = if (uid != null && face != null && text != null) {
+            BandBinding(uid, text.substringBefore('|'), text, face).takeIf { it.matches(uid) }
+        } else null
+        Lookup(uid = uid, face = binding)
+    }
 }
 
 private class ServerError(val code: Int = 0) : IOException()

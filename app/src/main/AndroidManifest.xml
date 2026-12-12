@@ -23,6 +23,7 @@
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
         android:theme="@style/Theme.MemelcScanare">
+        <activity android:name="com.example.memelcscanare.FaceVerificationActivity" android:exported="false" android:theme="@style/Theme.ScannerMemelc" />
         <activity android:name="com.example.memelcscanare.BandRepairActivity" android:exported="false" />
         <activity android:name="com.example.scannermemelc.MainActivity" android:exported="false" android:theme="@style/Theme.ScannerMemelc" android:windowSoftInputMode="adjustResize" />
         <activity

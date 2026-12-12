@@ -48,7 +48,8 @@ data class CeiReadResult(
     val fullName: String,
     val dateOfBirth: String,
     val nationality: String,
-    val portrait: ByteArray? = null
+    val portrait: ByteArray? = null,
+    val chipRead: Boolean = false
 )
 
 data class TicketInfo(
@@ -76,7 +77,8 @@ data class ValidateResult(
     val ticket: TicketInfo? = null,
     val isHttpError: Boolean = false,
     val httpStatus: Int? = null,
-    val fromCache: Boolean = false
+    val fromCache: Boolean = false,
+    val supportsFace: Boolean = false
 ) {
     val canRegister: Boolean
         get() = !allowed && !needsGuardian && ticket == null &&
@@ -89,7 +91,8 @@ data class BindResult(
     val passId: String,
     val wristbandUid: String,
     val nfcPayload: String,
-    val message: String
+    val message: String,
+    val faceRecord: String = ""
 )
 
 data class RegisterTicketResult(
@@ -99,6 +102,7 @@ data class RegisterTicketResult(
 )
 
 data class CheckInUiState(
+    val faceTemplate: ByteArray? = null,
     val state: CheckInState = CheckInState.IDLE,
     val apiBaseUrl: String = com.example.scannermemelc.DEFAULT_SERVER,
     val apiHealthy: Boolean? = null,
@@ -124,10 +128,11 @@ data class CheckInUiState(
     val regTicketCode: String = ""
 )
 
-internal fun CheckInUiState.afterPhotoMatch(): CheckInUiState {
+internal fun CheckInUiState.afterPhotoMatch(template: ByteArray? = null): CheckInUiState {
     if (state != CheckInState.PHOTO_REVIEW) return this
     return copy(
         state = CheckInState.BRACELET_WRITE,
+        faceTemplate = template?.takeIf { it.size == 320 && canEnrollFace() },
         ceiReadResult = ceiReadResult?.copy(portrait = null)
     )
 }

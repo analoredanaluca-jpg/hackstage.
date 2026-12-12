@@ -67,7 +67,7 @@ fun CheckInScreen(
     onStartManualLookup: () -> Unit,
     onStartRegisterTicket: () -> Unit,
     onTicketQrScanned: (String) -> Unit,
-    onPhotoMatch: () -> Unit,
+    onPhotoMatch: (ByteArray?) -> Unit,
     onOpenScanner: () -> Unit,
     onRepair: () -> Unit,
     onRegisterFormChange: (ceiRef: String, fullName: String, dob: String, tier: String, guardianVerified: Boolean) -> Unit,
@@ -258,6 +258,7 @@ fun CheckInScreen(
 
             CheckInState.BRACELET_WRITE -> {
                 NfcWriteBandContent(
+                    enrollFace = uiState.faceTemplate != null,
                     onRepair = onRepair,
                     onRetry = onRetryNfc,
                     validateResult = uiState.validateResult,
@@ -610,6 +611,7 @@ private fun ValidateContent(
 
 @Composable
 private fun NfcWriteBandContent(
+    enrollFace: Boolean,
     onRepair: () -> Unit,
     onRetry: () -> Unit,
     validateResult: ValidateResult?,
@@ -642,6 +644,7 @@ private fun NfcWriteBandContent(
                 )
             }
             if (ticket != null) {
+                if (enrollFace) Text("Includes encrypted face template · Use a formatted NTAG215 or larger.")
                 Text("Guest: ${ticket.fullName} (${ticket.ageBand})")
                 Text("Pass ID: $passId • Age Code: $ageCode • Tier: $tier")
                 if (guardianOverride) {
