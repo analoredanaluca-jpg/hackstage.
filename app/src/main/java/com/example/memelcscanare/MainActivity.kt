@@ -27,6 +27,12 @@ import androidx.compose.ui.Modifier
 import androidx.core.content.ContextCompat
 import com.example.memelcscanare.ui.theme.MemelcScanareTheme
 
+internal enum class ChipAttempt {
+    FIRST, RECONNECT, PAUSED;
+
+    fun interrupted() = if (this == FIRST) RECONNECT else PAUSED
+}
+
 class MainActivity : ComponentActivity() {
 
     private val settings by lazy { getSharedPreferences("scanner", MODE_PRIVATE) }
@@ -99,9 +105,12 @@ class MainActivity : ComponentActivity() {
                     mutableStateOf("Starting NFC reader…")
                 }
                 var nfcRetryTrigger by remember { mutableStateOf(0) }
+                var attempt by remember(uiState.state, uiState.mrzData) {
+                    mutableStateOf(ChipAttempt.FIRST)
+                }
                 val focused = androidx.compose.ui.platform.LocalWindowInfo.current.isWindowFocused
                 LaunchedEffect(
-                    focused,
+                    focused, attempt,
                     uiState.state, uiState.mrzData, uiState.validateResult,
                     uiState.guardianOverride, uiState.apiBaseUrl, uiState.scannedQuery,
                     nfcRetryTrigger
@@ -115,8 +124,17 @@ class MainActivity : ComponentActivity() {
                                         mrzData = mrz,
                                         onStatus = { status -> ceiStatus = status },
                                         onSuccess = { ceiResult -> viewModel.onCeiNfcSuccess(ceiResult) },
+                                        onInterrupted = {
+                                            attempt = attempt.interrupted()
+                                            ceiStatus = if (attempt == ChipAttempt.RECONNECT) {
+                                                "NFC interrupted. Reconnecting with the same MRZ…"
+                                            } else {
+                                                "NFC interrupted again. Lift the card, tap Retry NFC and place it back. Your MRZ is still available."
+                                            }
+                                        },
                                         onError = { err ->
                                             ceiStatus = err
+                                            attempt = ChipAttempt.PAUSED
                                         }
                                     )
                                 } else {
@@ -151,12 +169,15 @@ class MainActivity : ComponentActivity() {
                         }
                     }
 
-                    if (!focused || (uiState.state != CheckInState.ID_CHIP_READ &&
+                    if (!focused || attempt == ChipAttempt.PAUSED || (uiState.state != CheckInState.ID_CHIP_READ &&
                             uiState.state != CheckInState.BRACELET_WRITE)
                     ) return@LaunchedEffect
 
                     lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-                        if (uiState.state == CheckInState.ID_CHIP_READ) {
+                        if (attempt == ChipAttempt.RECONNECT) {
+                            // Close the old RF session before asking Android for a fresh Tag.
+                            delay(450L)
+                        } else if (uiState.state == CheckInState.ID_CHIP_READ && Build.MANUFACTURER.equals("samsung", true)) {
                             // Samsung rejects reader requests while the camera closes asynchronously.
                             ceiStatus = "Starting NFC reader… Keep the card away for a moment."
                             delay(1200L)
@@ -222,8 +243,9 @@ class MainActivity : ComponentActivity() {
                         onRetryDbCheck = viewModel::retryDbCheck,
                         onCosignGuardian = viewModel::cosignGuardian,
                         onRetryNfc = {
+                            attempt = ChipAttempt.FIRST
                             nfcRetryTrigger++
-                            ceiStatus = "Restarting NFC reader… Keep card away."
+                            ceiStatus = "Restarting NFC with the same MRZ…"
                         },
                         modifier = Modifier.padding(innerPadding)
                     )

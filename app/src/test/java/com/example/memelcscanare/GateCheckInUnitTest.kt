@@ -12,7 +12,7 @@ class GateCheckInUnitTest {
     fun parseMrz_extractsTd1IdCardFields() {
         val td1 = """
             IDROUAB123456<4<<<<<<<<<<<<<<<
-            0304124M3005152ROU<<<<<<<<<<<8
+            0304122M3005154ROU<<<<<<<<<<<8
             POPESCU<<ANDREI<<<<<<<<<<<<<<<
         """.trimIndent()
 
@@ -27,7 +27,7 @@ class GateCheckInUnitTest {
     fun parseMrz_extractsTd3PassportFields() {
         val td3 = """
             P<ROUPOPESCU<<ANDREI<<<<<<<<<<<<<<<<<<<<<<<<
-            0598765432ROU9805151M3005152<<<<<<<<<<<<<<04
+            0598765437ROU9805150M3005154<<<<<<<<<<<<<<04
         """.trimIndent()
 
         val parsed = parseMrz(td3)
@@ -35,6 +35,16 @@ class GateCheckInUnitTest {
         assertEquals("059876543", parsed?.documentNumber)
         assertEquals("980515", parsed?.birthDate)
         assertEquals("300515", parsed?.expiryDate)
+    }
+
+    @Test
+    fun parseMrz_checksAllThreeFieldsBeforeStartingNfc() {
+        val td1 = "IDROU AB123456<4\n0304122M3005154ROU"
+        assertEquals(MrzData("AB123456", "030412", "300515"), parseMrz(td1))
+        assertNull(parseMrz(td1.replace("AB1", "AB7")))
+        assertNull(parseMrz(td1.replace("030412", "030413")))
+        assertNull(parseMrz(td1.replace("300515", "300516")))
+        assertNull(parseMrz("0598765437ROU9805150M3005152<<<<<<<<<<<<<<04"))
     }
 
     @Test

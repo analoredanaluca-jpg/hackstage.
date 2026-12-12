@@ -1,6 +1,5 @@
 package com.example.memelcscanare
 
-import android.app.Activity
 import android.nfc.NdefMessage
 import android.nfc.NdefRecord
 import android.nfc.NfcAdapter
@@ -8,10 +7,20 @@ import android.nfc.Tag
 import android.nfc.tech.IsoDep
 import android.nfc.tech.Ndef
 import android.nfc.tech.NdefFormatable
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
-import net.sf.scuba.smartcards.CardService
+import androidx.activity.ComponentActivity
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import net.sf.scuba.smartcards.CardServiceException
+import net.sf.scuba.smartcards.CommandAPDU
+import net.sf.scuba.smartcards.IsoDepCardService
+import net.sf.scuba.smartcards.ResponseAPDU
 import org.jmrtd.BACKey
 import org.jmrtd.PACEKeySpec
 import org.jmrtd.PassportService
@@ -20,18 +29,25 @@ import org.jmrtd.lds.PACEInfo
 import org.jmrtd.lds.icao.DG1File
 import org.jmrtd.lds.icao.DG2File
 import java.io.DataInputStream
+import java.io.IOException
+import java.io.InputStream
+import java.util.concurrent.atomic.AtomicReference
 
-class FestivalNfcController(private val activity: Activity) {
+class FestivalNfcController(private val activity: ComponentActivity) {
 
     private val nfcAdapter: NfcAdapter? = NfcAdapter.getDefaultAdapter(activity)
     private val mainHandler = Handler(Looper.getMainLooper())
 
     fun isNfcAvailable(): Boolean = nfcAdapter != null && nfcAdapter.isEnabled
 
-    private var readerSession = 0
+    @Volatile private var readerSession = 0
+    private val activeCard = AtomicReference<IsoDep?>()
 
     fun disableReaderMode() {
         readerSession++
+        activeCard.getAndSet(null)?.let { card ->
+            activity.lifecycleScope.launch(Dispatchers.IO) { runCatching { card.close() } }
+        }
         runCatching {
             nfcAdapter?.disableReaderMode(activity)
         }
@@ -41,6 +57,7 @@ class FestivalNfcController(private val activity: Activity) {
         mrzData: MrzData,
         onStatus: (String) -> Unit,
         onSuccess: (CeiReadResult) -> Unit,
+        onInterrupted: () -> Unit,
         onError: (String) -> Unit
     ) {
         val adapter = nfcAdapter
@@ -53,20 +70,42 @@ class FestivalNfcController(private val activity: Activity) {
 
         val flags = NfcAdapter.FLAG_READER_NFC_A or
             NfcAdapter.FLAG_READER_NFC_B or
-            NfcAdapter.FLAG_READER_SKIP_NDEF_CHECK
+            NfcAdapter.FLAG_READER_SKIP_NDEF_CHECK or
+            NfcAdapter.FLAG_READER_NO_PLATFORM_SOUNDS
 
+        val options = Bundle().apply {
+            putInt(NfcAdapter.EXTRA_READER_PRESENCE_CHECK_DELAY, 1000)
+        }
         val session = readerSession
         try {
             adapter.enableReaderMode(activity, { tag ->
-                mainHandler.post {
-                    if (session == readerSession) onStatus("Tag detected. Keep the card still while reading…")
+                if (session != readerSession) return@enableReaderMode
+                val card = IsoDep.get(tag)
+                if (card == null) {
+                    mainHandler.post { if (session == readerSession) onError("Tap an electronic ID or passport.") }
+                    return@enableReaderMode
                 }
-                readCeiTag(
-                    tag, mrzData,
-                    onSuccess = { if (session == readerSession) onSuccess(it) },
-                    onError = { if (session == readerSession) onError(it) }
-                )
-            }, flags, null)
+                if (!activeCard.compareAndSet(null, card)) return@enableReaderMode
+                activity.lifecycleScope.launch(Dispatchers.IO) {
+                    try {
+                        fun status(message: String) {
+                            mainHandler.post { if (session == readerSession) onStatus(message) }
+                        }
+                        status("Card detected. Hold it flat and still against the phone.")
+                        // Let the card settle in the RF field before sending the first command.
+                        delay(150)
+                        if (session != readerSession) return@launch
+                        readCeiTag(
+                            card, mrzData, ::status,
+                            onSuccess = { if (session == readerSession) onSuccess(it) },
+                            onInterrupted = { if (session == readerSession) onInterrupted() },
+                            onError = { if (session == readerSession) onError(it) }
+                        )
+                    } finally {
+                        if (activeCard.compareAndSet(card, null)) runCatching { card.close() }
+                    }
+                }
+            }, flags, options)
             Log.d("FestivalNfc", "CEI reader mode requested")
             onStatus("Waiting for card. If already touching the phone, lift it and tap again.")
         } catch (e: RuntimeException) {
@@ -76,79 +115,77 @@ class FestivalNfcController(private val activity: Activity) {
     }
 
     private fun readCeiTag(
-        tag: Tag,
+        isoDep: IsoDep,
         mrzData: MrzData,
+        onStatus: (String) -> Unit,
         onSuccess: (CeiReadResult) -> Unit,
+        onInterrupted: () -> Unit,
         onError: (String) -> Unit
     ) {
-        Log.d("FestivalNfc", "CEI tag discovered: techList=${tag.techList.joinToString()}")
-        val isoDep = IsoDep.get(tag)
-        if (isoDep == null) {
-            postError(onError, "Tag does not support IsoDep (not a valid CEI / eID card).")
-            return
+        val start = SystemClock.elapsedRealtime()
+        var stage = "connecting"
+        fun progress(step: String) {
+            stage = step
+            Log.d("FestivalNfc", "CEI $stage at ${SystemClock.elapsedRealtime() - start} ms")
+            onStatus("Keep the card still – $stage…")
         }
 
         try {
-            isoDep.timeout = 10000
-            isoDep.connect()
-
-            val cardService = CardService.getInstance(isoDep)
-            cardService.open()
-
+            // JMRTD and SCUBA both notify listeners for a single APDU. Apply the
+            // timeout at the transport instead, around the actual nonce exchange.
+            val service = object : IsoDepCardService(isoDep) {
+                override fun transmit(command: CommandAPDU): ResponseAPDU {
+                    if (!command.isPaceNonceRequest()) return super.transmit(command)
+                    val waiting = Runnable {
+                        if (activeCard.get() === isoDep) {
+                            onStatus("Waiting for the chip. Keep the card still for up to a minute.")
+                        }
+                    }
+                    isoDep.timeout = PACE_NONCE_TIMEOUT_MS
+                    mainHandler.postDelayed(waiting, 3000L)
+                    try {
+                        val response = super.transmit(command)
+                        isoDep.timeout = NORMAL_TIMEOUT_MS
+                        Log.d("FestivalNfc", "PACE response at ${SystemClock.elapsedRealtime() - start} ms")
+                        return response
+                    } finally {
+                        mainHandler.removeCallbacks(waiting)
+                    }
+                }
+            }
             val passportService = PassportService(
-                cardService,
+                service,
                 PassportService.NORMAL_MAX_TRANCEIVE_LENGTH,
                 PassportService.DEFAULT_MAX_BLOCKSIZE,
                 false,
                 false
             )
             passportService.open()
+            isoDep.timeout = 1800
 
-            val bacKey = BACKey(
-                mrzData.documentNumber.trim(),
-                mrzData.birthDate.trim(),
-                mrzData.expiryDate.trim()
-            )
+            progress("reading chip capabilities")
+            val pace = passportService.readPaceInfo()
+            isoDep.timeout = NORMAL_TIMEOUT_MS
+            progress("authenticating")
+            passportService.authenticate(mrzData, pace)
 
-            // Try PACE first if EF.CardAccess is present (modern CEI / eID), then fall back to BAC.
-            var paceSucceeded = false
-            try {
-                val cardAccessIn = passportService.getInputStream(PassportService.EF_CARD_ACCESS)
-                val cardAccessFile = CardAccessFile(cardAccessIn)
-                val paceInfo = cardAccessFile.securityInfos
-                    .filterIsInstance<PACEInfo>()
-                    .firstOrNull()
-                if (paceInfo != null) {
-                    val paceKey = PACEKeySpec.createMRZKey(bacKey)
-                    passportService.doPACE(
-                        paceKey,
-                        paceInfo.objectIdentifier,
-                        PACEInfo.toParameterSpec(paceInfo.parameterId),
-                        null
-                    )
-                    paceSucceeded = true
-                }
-            } catch (e: Exception) {
-                Log.w("FestivalNfc", "PACE unavailable or failed: ${e.javaClass.simpleName}. Trying BAC.")
-            }
-
-            passportService.sendSelectApplet(paceSucceeded)
-            if (!paceSucceeded) {
-                passportService.doBAC(bacKey)
-            }
-
-            val dg1In = passportService.getInputStream(PassportService.EF_DG1)
-            val dg1File = DG1File(dg1In)
-            val mrzInfo = dg1File.mrzInfo
+            progress("reading identity")
+            val mrzInfo = passportService.getInputStream(
+                PassportService.EF_DG1, PassportService.DEFAULT_MAX_BLOCKSIZE
+            ).use { DG1File(it).mrzInfo }
 
             val fullName = "${mrzInfo.primaryIdentifier} ${mrzInfo.secondaryIdentifier}"
                 .replace("<", " ")
                 .trim()
             val summary = "$fullName | Doc: ${mrzInfo.documentNumber} | DOB: ${mrzInfo.dateOfBirth} | Nat: ${mrzInfo.nationality}"
 
+            progress("reading portrait")
             val portrait = try {
-                passportService.getInputStream(PassportService.EF_DG2).use { stream ->
-                    val face = DG2File(stream).faceInfos.asSequence()
+                passportService.getInputStream(PassportService.EF_DG2, PassportService.DEFAULT_MAX_BLOCKSIZE).use { stream ->
+                    val data = stream.readPortraitFile(stream.length) { percent ->
+                        onStatus("Identity read. Keep still for the portrait ($percent%).")
+                    }
+                    val face = DG2File(data.inputStream()).faceInfos.asSequence()
                         .flatMap { it.faceImageInfos.asSequence() }
                         .firstOrNull { it.imageLength in 1..MAX_PORTRAIT_BYTES }
                     face?.let {
@@ -158,6 +195,7 @@ class FestivalNfcController(private val activity: Activity) {
                     }
                 }
             } catch (e: Exception) {
+                if (e.isNfcInterruption()) throw e
                 Log.w("FestivalNfc", "Portrait unavailable: ${e.javaClass.simpleName}")
                 null
             }
@@ -170,16 +208,23 @@ class FestivalNfcController(private val activity: Activity) {
                 portrait = portrait
             )
 
+            Log.d("FestivalNfc", "CEI completed in ${SystemClock.elapsedRealtime() - start} ms, portrait=${portrait != null}")
             mainHandler.post { onSuccess(result) }
         } catch (e: Exception) {
-            Log.e("FestivalNfc", "CEI / JMRTD read failed", e)
-            val detail = e.localizedMessage ?: e.javaClass.simpleName
-            postError(
-                onError,
-                "Card detected, but reading failed ($detail). Check the MRZ and tap again."
-            )
-        } finally {
-            runCatching { isoDep.close() }
+            val root = generateSequence<Throwable>(e) { it.cause }.last()
+            val sw = e.cardStatus()
+            Log.w("FestivalNfc", "CEI failed while $stage after ${SystemClock.elapsedRealtime() - start} ms: " +
+                "${root.javaClass.simpleName}, sw=${sw?.toString(16)}")
+            if (e.isNfcInterruption()) {
+                mainHandler.post { onInterrupted() }
+                return
+            }
+            val message = when {
+                stage == "authenticating" ->
+                    "Chip authentication failed. Rescan the printed MRZ and check the document number and dates."
+                else -> "Could not finish $stage. Lift the card and tap again, or check manually."
+            }
+            postError(onError, message)
         }
     }
 
@@ -291,4 +336,73 @@ class FestivalNfcController(private val activity: Activity) {
     private fun postError(onError: (String) -> Unit, message: String) {
         mainHandler.post { onError(message) }
     }
+}
+
+private const val NORMAL_TIMEOUT_MS = 2500
+private const val PACE_NONCE_TIMEOUT_MS = 60_000
+
+// The first GENERAL AUTHENTICATE contains an empty Dynamic Authentication Data object.
+internal fun CommandAPDU.isPaceNonceRequest(): Boolean =
+    ins == 0x86 && nc == 2 && data.contentEquals(byteArrayOf(0x7c, 0x00))
+
+internal fun Throwable.isNfcInterruption(): Boolean {
+    if (cardStatus() != null) return false
+    val root = generateSequence(this) { it.cause }.last()
+    return root is android.nfc.TagLostException || root is SecurityException ||
+        (root is IOException && generateSequence(this) { it.cause }.any { it is CardServiceException })
+}
+
+// DG2 contains the photo plus its biometric headers. Bound the allocation before
+// reading the chip's declared length, and report actual bytes received.
+internal fun InputStream.readPortraitFile(length: Int, progress: (Int) -> Unit): ByteArray {
+    require(length in 1..(MAX_PORTRAIT_BYTES + 65536))
+    val data = ByteArray(length)
+    val input = DataInputStream(this)
+    var offset = 0
+    val chunk = (length / 20).coerceIn(1, 2048)
+    while (offset < length) {
+        val count = minOf(chunk, length - offset)
+        input.readFully(data, offset, count)
+        offset += count
+        progress(offset * 100 / length)
+    }
+    return data
+}
+
+internal fun PassportService.authenticate(mrzData: MrzData, pace: PACEInfo?) {
+    val bacKey = BACKey(mrzData.documentNumber, mrzData.birthDate, mrzData.expiryDate)
+    if (pace == null) {
+        sendSelectApplet(false)
+        doBAC(bacKey)
+        return
+    }
+    val key = PACEKeySpec.createMRZKey(bacKey)
+    doPACE(key, pace.objectIdentifier, PACEInfo.toParameterSpec(pace.parameterId), pace.parameterId)
+    sendSelectApplet(true)
+}
+
+private fun Throwable.cardStatus(): Int? = generateSequence(this) { it.cause }
+    .filterIsInstance<CardServiceException>()
+    .firstOrNull { it.sw != CardServiceException.SW_NONE }?.sw?.and(0xffff)
+
+// Only an explicit card response can indicate that the optional file is absent.
+// A transport failure must end this session before any further APDUs are sent.
+internal fun PassportService.readPaceInfo(): PACEInfo? {
+    try {
+        sendSelectMF()
+    } catch (e: CardServiceException) {
+        // Some documents already start at the master file and reject explicit selection.
+        if (e.cardStatus() !in setOf(0x6a82, 0x6a86, 0x6d00)) throw e
+    }
+    val infos = try {
+        getInputStream(PassportService.EF_CARD_ACCESS, PassportService.DEFAULT_MAX_BLOCKSIZE)
+            .use { CardAccessFile(it).securityInfos.filterIsInstance<PACEInfo>() }
+    } catch (e: Exception) {
+        if (e.cardStatus() == 0x6a82) return null
+        throw e
+    }
+    if (infos.isEmpty()) return null
+    return infos.firstOrNull { info ->
+        info.parameterId != null && runCatching { PACEInfo.toParameterSpec(info.parameterId) }.isSuccess
+    } ?: throw CardServiceException("Unsupported PACE parameters")
 }

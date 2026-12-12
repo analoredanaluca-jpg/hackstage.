@@ -1,5 +1,6 @@
 package com.example.memelcscanare
 
+import org.jmrtd.lds.icao.MRZInfo
 import android.util.Size
 import androidx.annotation.OptIn
 import androidx.camera.core.CameraSelector
@@ -260,46 +261,34 @@ private fun analyzeMrzText(
         }
 }
 
+// Capture each field together with its printed check digit. The optional data
+// and trailing fillers can be cropped without changing the chip access key.
+private val td1Document = Regex("^[IAC][A-Z0-9<][A-Z]{3}([A-Z0-9<]{9}[0-9])")
+private val td1Dates = Regex("^([0-9]{7})[MFX<]([0-9]{7})")
+private val td3Fields = Regex("^([A-Z0-9<]{9}[0-9])[A-Z<]{3}([0-9]{7})[MFX<]([0-9]{7})")
+
+private fun checkedMrz(document: String, birth: String, expiry: String): MrzData? {
+    fun checked(field: String): String? = field.dropLast(1).takeIf {
+        MRZInfo.checkDigit(it) == field.last()
+    }
+    val number = checked(document)?.trimEnd('<') ?: return null
+    if (number.isEmpty()) return null
+    return MrzData(number, checked(birth) ?: return null, checked(expiry) ?: return null)
+}
+
 fun parseMrz(rawText: String): MrzData? {
-    val lines = rawText
-        .uppercase()
-        .lines()
-        .map { it.replace(" ", "").trim() }
-        .filter { it.length >= 26 && it.contains("<") }
+    val lines = rawText.uppercase().lines()
+        .map { it.filterNot(Char::isWhitespace).replace('«', '<') }
+        .filter { it.length >= 15 }
 
-    // TD1 (ID / CEI): 3 lines of ~30 chars
-    // Line 1: I<ROU<doc_number(9)>...
-    // Line 2: YYMMDD<check><sex><YYMMDD><check>...
-    val td1Line1Regex = Regex("^[IAC][A-Z0-9<][A-Z]{3}([A-Z0-9<]{9})[0-9<].*$")
-    val td1Line2Regex = Regex("^([0-9]{6})[0-9][MFX<]([0-9]{6})[0-9].*$")
-
-    for (i in 0 until lines.size - 1) {
-        val m1 = td1Line1Regex.find(lines[i])
-        val m2 = td1Line2Regex.find(lines[i + 1])
-        if (m1 != null && m2 != null) {
-            val docNum = m1.groupValues[1].replace("<", "")
-            val dob = m2.groupValues[1]
-            val exp = m2.groupValues[2]
-            if (docNum.isNotEmpty()) {
-                return MrzData(docNum, dob, exp)
-            }
-        }
+    for (i in 0 until lines.lastIndex) {
+        val document = td1Document.find(lines[i])?.groupValues ?: continue
+        val dates = td1Dates.find(lines[i + 1])?.groupValues ?: continue
+        checkedMrz(document[1], dates[1], dates[2])?.let { return it }
     }
-
-    // TD3 (Passport): 2 lines of ~44 chars
-    // Line 2: <doc_number(9)><check><nat(3)><YYMMDD><check><sex><YYMMDD><check>...
-    val td3Line2Regex = Regex("^([A-Z0-9<]{9})[0-9][A-Z<]{3}([0-9]{6})[0-9][MFX<]([0-9]{6})[0-9].*$")
     for (line in lines) {
-        val m = td3Line2Regex.find(line)
-        if (m != null) {
-            val docNum = m.groupValues[1].replace("<", "")
-            val dob = m.groupValues[2]
-            val exp = m.groupValues[3]
-            if (docNum.isNotEmpty()) {
-                return MrzData(docNum, dob, exp)
-            }
-        }
+        val fields = td3Fields.find(line)?.groupValues ?: continue
+        checkedMrz(fields[1], fields[2], fields[3])?.let { return it }
     }
-
     return null
 }

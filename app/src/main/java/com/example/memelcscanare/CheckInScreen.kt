@@ -231,6 +231,7 @@ fun CheckInScreen(
                 CeiNfcContent(
                     mrzData = uiState.mrzData,
                     status = ceiStatus,
+                    onRescan = onStartIdMrzScan,
                     onManualCheck = onStartDocumentCheck,
                     onCancel = onResetToIdle,
                     onRetryNfc = onRetryNfc
@@ -254,7 +255,6 @@ fun CheckInScreen(
             CheckInState.DB_CHECK -> {
                 ValidateContent(
                     isLoading = uiState.isLoading,
-                    scannedQuery = uiState.scannedQuery,
                     ceiReadResult = uiState.ceiReadResult,
                     validateResult = uiState.validateResult,
                     errorMessage = uiState.errorMessage,
@@ -442,11 +442,12 @@ private fun PrecheckedIdContent(
 private fun CeiNfcContent(
     mrzData: MrzData?,
     status: String,
+    onRescan: () -> Unit,
     onManualCheck: () -> Unit,
     onCancel: () -> Unit,
     onRetryNfc: () -> Unit
 ) {
-    Card(modifier = Modifier.fillMaxWidth()) {
+    Card(modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
         Column(
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -467,7 +468,7 @@ private fun CeiNfcContent(
                 )
             }
             Text(
-                text = "Hold the guest's ID card against the NFC antenna to read identity details and the portrait.",
+                text = "Rest the top of the phone on the card. Keep both still until identity details and the portrait finish loading.",
                 style = MaterialTheme.typography.bodyMedium
             )
             Text(status, style = MaterialTheme.typography.titleSmall)
@@ -475,11 +476,19 @@ private fun CeiNfcContent(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                OutlinedButton(onClick = onCancel, modifier = Modifier.weight(1f)) {
-                    Text("Cancel")
-                }
                 OutlinedButton(onClick = onRetryNfc, modifier = Modifier.weight(1f)) {
                     Text("Retry NFC")
+                }
+                OutlinedButton(onClick = onRescan, modifier = Modifier.weight(1f)) {
+                    Text("Rescan MRZ")
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(onClick = onCancel, modifier = Modifier.weight(1f)) {
+                    Text("Cancel")
                 }
                 Button(onClick = onManualCheck, modifier = Modifier.weight(1f)) {
                     Text("Check manually")
@@ -492,7 +501,6 @@ private fun CeiNfcContent(
 @Composable
 private fun ValidateContent(
     isLoading: Boolean,
-    scannedQuery: String,
     ceiReadResult: CeiReadResult?,
     validateResult: ValidateResult?,
     errorMessage: String?,
@@ -510,7 +518,8 @@ private fun ValidateContent(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             CircularProgressIndicator()
-            Text("Validating \"$scannedQuery\" via POST /api/validate...")
+            if (ceiReadResult != null) Text("ID check complete. You can lift the card.")
+            Text("Checking ticket status…")
         }
         return
     }
@@ -536,7 +545,11 @@ private fun ValidateContent(
                 )
                 Spacer(modifier = Modifier.size(8.dp))
                 Text(
-                    text = if (needsGuardian) "GUARDIAN ACTION REQUIRED" else (ticket?.status ?: "BLOCKED"),
+                    text = when {
+                        needsGuardian -> "GUARDIAN ACTION REQUIRED"
+                        validateResult?.isHttpError == true -> "TICKET LOOKUP FAILED"
+                        else -> ticket?.status ?: "BLOCKED"
+                    },
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onErrorContainer
