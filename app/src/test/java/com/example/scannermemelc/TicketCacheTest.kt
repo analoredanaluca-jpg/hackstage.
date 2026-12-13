@@ -34,7 +34,7 @@ class TicketCacheTest {
             val route = exchange.requestURI.path
             calls.add(route)
             val payload = exchange.requestBody.use { it.readBytes() }
-            if (route == "/api/validate") scans.add(org.json.JSONObject(payload.decodeToString()))
+            if (route == "/api/scans") scans.add(org.json.JSONObject(payload.decodeToString()))
             val list = route == "/api/tickets"
             if (list) cursors.add(exchange.requestURI.query.orEmpty())
             if (list && holdList) {
@@ -87,35 +87,40 @@ class TicketCacheTest {
         assertEquals(1, waits)
         assertEquals(ScanStatus.Success, result.status)
         assertEquals(listOf("/api/validate", "/api/validate"), calls.toList())
-        assertEquals(scans.first().getString("scan_id"), scans.last().getString("scan_id"))
+        assertTrue(scans.isEmpty())
         assertNull(api.ticketCount)
         reply = 404
         assertEquals(ScanStatus.Unknown, api.scan(Lookup("unknown")) { fail("Retried a 404") }.status)
     }
 
-    @Test fun countEachCachedTicketAndBandOnce() = runBlocking {
+    @Test fun cachedAndLiveLookupsOnlyCountExplicitActions() = runBlocking {
         rows = rows.replace("\"wristband_uid\":null", "\"wristband_uid\":\"A1\",\"band_state\":\"ACTIVE\"")
             .replace("PRECHECKED", "CHECKED_IN")
         reply = 200
         assertTrue(api.sync())
         val band = api.scan(Lookup(uid = "A1")) {}
         assertEquals(ScanStatus.Active, band.status)
-        assertEquals(1, band.scansToday)
-        assertEquals(2, api.scan(Lookup("GA-1")) {}.scansToday)
+        assertNull(band.scansToday)
+        api.scan(Lookup("GA-1")) {}
         assertTrue(api.clearCache())
-        assertEquals(3, api.scan(Lookup(uid = "A1")) {}.scansToday)
-        assertEquals(4, api.scan(Lookup("PASS-1")) {}.scansToday)
-        assertEquals(4, scans.map { it.getString("scan_id") }.distinct().size)
-        assertEquals(List(4) { "PASS-1" }, scans.map { it.getString("query") })
+        api.scan(Lookup(uid = "A1")) {}
+        api.scan(Lookup("PASS-1")) {}
+        assertTrue(scans.isEmpty())
+        assertEquals(0, api.pendingCount)
+        assertEquals(1, api.confirm("PASS-1", ScanDirection.IN, false).scansToday)
+        assertEquals(2, api.confirm("PASS-1", ScanDirection.OUT, false).scansToday)
+        assertEquals(listOf("IN", "OUT"), scans.map { it.getString("direction") })
+        assertEquals(2, scans.map { it.getString("scan_id") }.distinct().size)
     }
 
     @Test fun offlineBandSurvivesRestartAndReplaysOnlyToOriginalServer() = runBlocking {
         rows = rows.replace("\"wristband_uid\":null", "\"wristband_uid\":\"A1\",\"band_state\":\"ACTIVE\"")
             .replace("PRECHECKED", "CHECKED_IN")
         assertTrue(api.sync())
-        val result = api.scan(Lookup(uid = "A1"), offline = true) { fail("Unexpected retry") }
+        val result = api.scan(Lookup(uid = "A1")) { fail("Unexpected retry") }
         assertEquals(ScanStatus.Active, result.status)
-        assertTrue(result.queued)
+        assertEquals(0, api.pendingCount)
+        assertTrue(api.confirm("PASS-1", ScanDirection.OUT, true).queued)
         assertTrue(scans.isEmpty())
         assertTrue(api.clearCache())
         assertEquals(0, FestivalApi("https://other.local", cacheFile).pendingCount)
@@ -128,14 +133,14 @@ class TicketCacheTest {
         restarted.flushPending()
         restarted.flushPending()
         assertEquals(0, restarted.pendingCount)
-        assertEquals(2, scans.size)
+        assertEquals(listOf("OUT", "OUT"), scans.map { it.getString("direction") })
         assertEquals(1, scans.map { it.getString("scan_id") }.distinct().size)
         assertEquals(1, scans.map { it.getLong("scanned_at") }.distinct().size)
     }
 
     @Test fun rejectedReceiptsWaitForExplicitRetry() = runBlocking {
         assertTrue(api.sync())
-        api.scan(Lookup("GA-1"), offline = true) {}
+        api.confirm("PASS-1", ScanDirection.IN, true)
         reply = 404
         api.flushPending()
         api.flushPending()
@@ -153,7 +158,7 @@ class TicketCacheTest {
     @Test fun failedCachedCountRetriesWithOriginalId() = runBlocking {
         assertTrue(api.sync())
         reply = 503
-        assertTrue(api.scan(Lookup("GA-1")) {}.queued)
+        assertTrue(api.confirm("PASS-1", ScanDirection.IN, false).queued)
         assertEquals(1, api.pendingCount)
         reply = 200
         api.flushPending()
@@ -230,7 +235,10 @@ class TicketCacheTest {
         var scheduled = false
         val scanner = FestivalApi(api.server, cacheFile, onQueued = { scheduled = true })
         assertTrue(scanner.sync())
-        scanner.scan(Lookup("GA-1"), offline = true, onMatch = { assertTrue(scheduled) }) {}
+        scanner.scan(Lookup("GA-1")) {}
+        assertFalse(scheduled)
+        scanner.confirm("PASS-1", ScanDirection.IN, true)
+        assertTrue(scheduled)
         scanner.flushPending { false }
         assertEquals(1, scanner.pendingCount)
         assertTrue(scans.isEmpty())
@@ -281,7 +289,7 @@ class TicketCacheTest {
         checkRow(minor.replace(":0,",":1,"),ScanStatus.Success)
         val band = ticket.replace("PRECHECKED","CHECKED_IN")
             .replace("null","\"A1\",\"band_state\":\"ACTIVE\"")
-        checkRow(band,ScanStatus.Denied)
+        checkRow(band,ScanStatus.Active)
         assertEquals(ScanStatus.Active, api.lookup(Lookup(uid="a1")).status)
         checkRow(band.replace("ACTIVE","BLOCKED"),ScanStatus.Denied)
         assertEquals(ScanStatus.Denied, api.lookup(Lookup(uid="a1")).status)

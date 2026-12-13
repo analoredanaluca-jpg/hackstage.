@@ -117,6 +117,7 @@ internal class TicketCache(private val file: File, private val server: String) {
             val age = row.getString("age_band")
             val uid = row.optionalKey("wristband_uid")
             val decision = when {
+                uid != null && status == "CHECKED_IN" && row.optString("band_state") == "ACTIVE" -> ScanStatus.Active
                 status != "PRECHECKED" || uid != null -> ScanStatus.Denied
                 age == "ADULT_18_PLUS" -> ScanStatus.Success
                 age != "MINOR_15_17" -> ScanStatus.Denied

@@ -68,7 +68,7 @@ def gateway(network):
         photo = method in ("GET", "PUT") and PHOTO.fullmatch(path)
         read = method == "GET" and (path in ("/health", "/api/tickets") or
                                     re.fullmatch(r"/api/band/[a-zA-Z0-9]{1,64}", path))
-        write = method == "POST" and path in ("/api/validate", "/api/bind", "/api/tickets/register",
+        write = method == "POST" and path in ("/api/validate", "/api/scans", "/api/bind", "/api/tickets/register",
                                                "/api/tickets/portrait-status", "/api/band/repair",
                                                "/api/band/raw-bind", "/api/band/raw-repair")
         face = method == "POST" and path in ("/api/band/raw-face-bind", "/api/band/face-bind", "/api/band/face-verify")

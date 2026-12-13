@@ -6,13 +6,20 @@ import java.io.File
 import java.io.IOException
 import java.security.MessageDigest
 
-internal data class PendingScan(val id: String, val passId: String, val scannedAt: Long)
+enum class ScanDirection { IN, OUT }
 
-/** One immutable receipt per scan. Publish before showing the match, even if the UI is cancelled. */
+internal data class PendingScan(
+    val id: String,
+    val passId: String,
+    val scannedAt: Long,
+    val direction: ScanDirection
+)
+
+/** Separate confirmed actions from legacy automatic receipts, which have no direction. */
 internal class ScanQueue(cache: File, server: String) {
     private val key = MessageDigest.getInstance("SHA-256").digest(server.toByteArray())
         .joinToString("") { "%02x".format(it) }
-    private val directory = File(cache.parentFile, "${cache.name}.pending/$key")
+    private val directory = File(cache.parentFile, "${cache.name}.pending/actions/$key")
     private fun file(id: String) = File(directory, "$id.scan")
     private fun files() = directory.listFiles { f -> f.extension == "scan" }.orEmpty()
 
@@ -37,6 +44,7 @@ internal class ScanQueue(cache: File, server: String) {
                 val data = DataOutputStream(stream)
                 data.writeLong(scan.scannedAt)
                 data.writeUTF(scan.passId)
+                data.writeUTF(scan.direction.name)
                 stream.fd.sync()
             }
             tmp.renameTo(file(scan.id))
@@ -54,7 +62,10 @@ internal class ScanQueue(cache: File, server: String) {
         try {
             DataInputStream(entry.inputStream()).use {
                 val time = it.readLong()
-                PendingScan(entry.nameWithoutExtension, it.readUTF(), time)
+                val passId = it.readUTF()
+                val direction = it.readUTF()
+                PendingScan(entry.nameWithoutExtension, passId, time,
+                    ScanDirection.entries.firstOrNull { value -> value.name == direction } ?: return@mapNotNull null)
             }
         } catch (_: IOException) {
             // Another sender may already have acknowledged this file.

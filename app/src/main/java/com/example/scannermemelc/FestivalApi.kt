@@ -49,7 +49,8 @@ internal data class ResultCard(
     val status: ScanStatus,
     val holder: TicketHolder? = null,
     val scansToday: Int? = null,
-    val validated: Boolean = false,
+    val scanIn: Int? = null,
+    val scanOut: Int? = null,
     val queued: Boolean = false,
     val bandDigest: String? = null
 )
@@ -155,48 +156,47 @@ internal class FestivalApi(
     // Never wait for health or a full snapshot before the first attempt.
     suspend fun scan(
         input: Lookup,
-        offline: Boolean = false,
-        onMatch: (ResultCard) -> Unit = {},
         waitForNetwork: suspend (Long) -> Unit
     ): ResultCard {
-        val scanId = UUID.randomUUID().toString()
         val started = System.nanoTime()
-        var result = withContext(Dispatchers.IO) { lookup(input, scanId) }
+        var result = withContext(Dispatchers.IO) { lookup(input) }
         for (pause in listOf(400L, 1_200L, 3_600L)) {
             if (result.status != ScanStatus.Offline && result.status != ScanStatus.ServerError) break
             val remaining = 5_500L - (System.nanoTime() - started) / 1_000_000L
             if (remaining <= 0L) break
             waitForNetwork(minOf(pause, remaining))
-            result = withContext(Dispatchers.IO) { lookup(input, scanId) }
+            result = withContext(Dispatchers.IO) { lookup(input) }
         }
-        val holder = result.holder
-        if (holder == null || result.validated) {
-            onMatch(result)
-            return result
-        }
-        val scan = PendingScan(scanId, holder.passId, System.currentTimeMillis() / 1000)
-        val saved = withContext(Dispatchers.IO) {
-            val persisted = queue?.save(scan) == true
-            if (persisted) onQueued()
-            persisted
-        }
-        val match = result.copy(queued = saved)
-        onMatch(match)
-        if (offline && saved) return match
-        return withContext(Dispatchers.IO) {
-            val count = send(scan)
-            match.copy(scansToday = count, queued = saved && count == null)
-        }
+        return result
     }
 
-    // Idempotent even if the foreground request and recovery overlap.
-    private fun send(scan: PendingScan): Int? {
+    suspend fun confirm(passId: String, direction: ScanDirection, offline: Boolean): ResultCard =
+        withContext(Dispatchers.IO + kotlinx.coroutines.NonCancellable) {
+            val scan = PendingScan(UUID.randomUUID().toString(), passId,
+                System.currentTimeMillis() / 1000, direction)
+            val saved = queue?.save(scan) == true
+            if (saved) onQueued()
+            val sent = if (offline && saved) null else send(scan)
+            sent ?: ResultCard(ScanStatus.ServerError, queued = saved && queue?.contains(scan) == true)
+        }
+
+    private fun JSONObject.counts() = ResultCard(ScanStatus.Active, scansToday = today(),
+        scanIn = optInt("scans_in_today"), scanOut = optInt("scans_out_today"))
+
+    fun countsFor(passId: String): ResultCard? = runCatching {
+        validate(passId)?.optJSONObject("ticket")?.takeIf { it.getString("pass_id") == passId }?.counts()
+    }.getOrNull()
+
+    // Foreground and worker retries share the same immutable action ID.
+    private fun send(scan: PendingScan): ResultCard? {
         return try {
-            val response = validate(scan.passId, scan.id, scan.scannedAt) ?: throw ServerError(404)
-            val ticket = response.optJSONObject("ticket")
-            val count = ticket?.takeIf { it.optString("pass_id") == scan.passId }?.today()
-            if (count != null) queue?.remove(scan)
-            count
+            val body = JSONObject().put("pass_id", scan.passId).put("scan_id", scan.id)
+                .put("direction", scan.direction.name).put("scanned_at", scan.scannedAt)
+            val response = JSONObject(request("/api/scans", body) ?: throw ServerError(404))
+            val ticket = response.getJSONObject("ticket")
+            if (ticket.getString("pass_id") != scan.passId || ticket.today() == null) return null
+            queue?.remove(scan)
+            ticket.counts()
         } catch (error: ServerError) {
             if (error.code in listOf(404, 409, 422)) queue?.reject(scan)
             null
@@ -217,17 +217,14 @@ internal class FestivalApi(
         }
     }
 
-    private fun validate(query: String, scanId: String, scannedAt: Long? = null): JSONObject? {
-        val body = JSONObject().put("query", query).put("scan_id", scanId)
-        if (scannedAt != null) body.put("scanned_at", scannedAt)
-        return request("/api/validate", body)?.let { JSONObject(it) }
-    }
+    private fun validate(query: String): JSONObject? =
+        request("/api/validate", JSONObject().put("query", query))?.let { JSONObject(it) }
 
     private fun JSONObject.today() = optInt("scans_today", -1).takeIf { it >= 0 }
 
-    fun lookup(input: Lookup, scanId: String = UUID.randomUUID().toString()): ResultCard = try {
+    fun lookup(input: Lookup): ResultCard = try {
         if (input.damaged) ResultCard(ScanStatus.DamagedBand)
-        else cache?.find(input) ?: resolve(input, scanId)
+        else cache?.find(input) ?: resolve(input)
     } catch (_: ServerError) {
         ResultCard(ScanStatus.ServerError)
     } catch (_: IOException) {
@@ -238,9 +235,9 @@ internal class FestivalApi(
         ResultCard(ScanStatus.Offline)
     }
 
-    private fun resolve(input: Lookup, scanId: String): ResultCard {
+    private fun resolve(input: Lookup): ResultCard {
         if (input.query != null) {
-            val data = validate(input.query, scanId)
+            val data = validate(input.query)
             if (data != null) {
                 val status = when {
                     data.getBoolean("needs_guardian") -> ScanStatus.Guardian
@@ -249,7 +246,9 @@ internal class FestivalApi(
                 }
                 val ticket = data.optJSONObject("ticket")
                 if (ticket == null && status == ScanStatus.Success) throw JSONException("Missing ticket")
-                return ResultCard(status, ticket?.toHolder(), ticket?.today(), validated = true)
+                val active = ticket?.optString("status") == "CHECKED_IN" && ticket.optString("band_state") == "ACTIVE"
+                return ResultCard(if (active) ScanStatus.Active else status, ticket?.toHolder(), ticket?.today(),
+                    ticket?.optInt("scans_in_today"), ticket?.optInt("scans_out_today"))
             }
         }
         val uid = input.uid ?: return ResultCard(

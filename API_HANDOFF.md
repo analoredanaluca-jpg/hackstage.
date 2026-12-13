@@ -1,12 +1,16 @@
 ﻿# Festival Central DB API handoff for the Android scanner
 
-The default gate is `https://hackstage-gate.local:8443`. Each recognized ticket or band scan uses `POST /api/validate`, including cache hits. This changes **Scans Today** on the ticket. Only binding changes check-in status. Retries reuse a UUID in `scan_id` for deduplication on the updated API. A cached match remains visible offline with an unconfirmed count. For cached matches and band lookups, the scanner persists a receipt before showing a result. While open, the scanner retries unconfirmed counts after a successful health check. WorkManager also schedules a unique upload with a 15-second initial delay and exponential backoff. It uses only the currently configured server’s queue and can run on a private LAN without internet. Binding and check-in are never replayed.
+The default gate is `https://hackstage-gate.local:8443`. Deploy the API and gateway before updating all scanners. `POST /api/validate` and band lookups are read-only even when a legacy client sends a scan ID. Old apps cannot record directional counts.
 
-Receipts are private to the configured server URL and contain a UUID, pass ID and Unix timestamp in seconds. Clearing the ticket snapshot leaves receipts intact. Deploy the updated API before the APK so replay uses the original Europe/Bucharest date. Older servers may count on the upload date. The new API accepts `scanned_at` with `scan_id` up to seven days back or five minutes ahead. Keep device clocks synchronized. HTTP 404, 409 and 422 move a receipt to the rejected list. **Sincronizează acum** retries rejected receipts with the same IDs. Successful responses report today's total, even for an earlier scan.
+Only an explicit **Scan in** or **Scan out** on an active, checked-in ticket sends `POST /api/scans`. Send `{"pass_id":"PASS-0006","direction":"IN","scan_id":"c44a5852-71bb-41bc-8cb7-89af022455c5"}` with a new UUID per tap, direction `IN` or `OUT` and optional `scanned_at` in Unix seconds. Retry with the identical receipt. A different direction or pass for an existing UUID returns 409. This never binds a band or changes check-in status.
+
+The response contains `ticket.pass_id`, `ticket.scans_in_today`, `ticket.scans_out_today` and the compatibility aggregate `ticket.scans_today`. Historical automatic counts remain in the aggregate only. The day follows Europe/Bucharest. Offline actions up to seven days old count on their original date. Future clock skew is limited to five minutes.
+
+WorkManager retries confirmed receipts for the configured server. The queue survives snapshot clearing. Undirected receipts from old versions stay separate. HTTP 404, 409 and 422 move a receipt to the rejected list. Open sync status and choose **Sincronizează acum** to retry rejected receipts.
 
 ## Connect from another client
 
-Use a seeded local demo server for the following PowerShell examples. Validation changes the counter.
+Use a seeded local demo server for the following PowerShell examples. Validation leaves counts unchanged.
 
 ```powershell
 $base = 'http://127.0.0.1:8000'

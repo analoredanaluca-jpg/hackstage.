@@ -1,6 +1,6 @@
 ﻿# Festival ticket scanner
 
-Open the repository root in Android Studio. Check-in is the home screen. Choose **Wristband scanner** to enter scanner mode. Android Back returns to check-in. Both screens share one API URL. The server counts recognized scans in **Scans Today**. The scanner leaves the NFC payload unchanged. The scanner checks a compressed local cache first and queries the API on a miss.
+Open the repository root in Android Studio. Check-in is the home screen. Choose **Wristband scanner** to enter scanner mode. Android Back returns to check-in. Both screens share one API URL. Reading a wristband or looking up a ticket only displays details. For an active wristband, check the guest and choose **Scan in** or **Scan out** once. Choose **Bilet următor** to skip. Offline confirmations sync later. Tap the sync label for details. The scanner leaves the NFC payload unchanged. The scanner checks a compressed local cache first and queries the API on a miss.
 
 ## Run
 

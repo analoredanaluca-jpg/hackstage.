@@ -23,14 +23,11 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.draw.clip
 import com.example.scannermemelc.ui.theme.ScanGreen
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -52,7 +49,6 @@ import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -113,7 +109,8 @@ class MainActivity : ComponentActivity() {
     private var photoStatus by mutableStateOf("")
     private var faceCheck by mutableStateOf<FaceCheck?>(null)
     private var counting by mutableStateOf(false)
-    private var scansToday by mutableStateOf<Int?>(null)
+    private var counts by mutableStateOf<ResultCard?>(null)
+    private var confirmed by mutableStateOf<ScanDirection?>(null)
     private val ticket = mutableStateOf<TicketHolder?>(null)
     private val preferences by lazy { getSharedPreferences("scanner", MODE_PRIVATE) }
     private var currentLookup: Job? = null
@@ -298,7 +295,8 @@ class MainActivity : ComponentActivity() {
         photo = null
         photoStatus = ""
         queued = false
-        scansToday = null
+        counts = null
+        confirmed = null
         counting = false
         status.value = idleStatus
     }
@@ -309,32 +307,46 @@ class MainActivity : ComponentActivity() {
         status.value = ScanStatus.Loading
         val source = api
         currentLookup = lifecycleScope.launch {
-            val result = source.scan(input, offline = online == false, onMatch = { match ->
-                ticket.value = match.holder
-                faceCheck = input.faceCheck(source.server, match)?.takeIf { ArcFace.available(applicationContext) }
-                status.value = match.status
-                counting = match.holder != null && online != false
-                timer.postDelayed(clearTicket, 10_000L)
-                if (online != false) match.holder?.let { holder ->
-                    // Keep the cache responsive while the count and thumbnail load independently.
-                    photoStatus = "Se încarcă fotografia…"
-                    launch {
-                        val photos = loadPhotos(applicationContext, source.server, holder.passId, client = routes.client)
-                        photo = photos.ticket?.let { BitmapPainter(it.asImageBitmap()) }
-                        photoStatus = when {
-                            photo != null -> ""
-                            photos.failed -> photos.message
-                            else -> "Fără fotografie"
-                        }
-                    }
-                }
-            }) { waitMs ->
+            val match = source.scan(input) { waitMs ->
                 withTimeoutOrNull(waitMs) { retryScan.receive() }
             }
+            ticket.value = match.holder
+            faceCheck = input.faceCheck(source.server, match)?.takeIf { ArcFace.available(applicationContext) }
+            status.value = match.status
+            counts = match
+            timer.postDelayed(clearTicket, 30_000L)
+            val holder = match.holder ?: return@launch
+            if (online == false) return@launch
+            if (match.scanIn == null && match.status == ScanStatus.Active) launch {
+                val snapshot = withContext(Dispatchers.IO) { source.countsFor(holder.passId) }
+                if (confirmed == null && snapshot != null) counts = snapshot
+            }
+            photoStatus = "Se încarcă fotografia…"
+            val photos = loadPhotos(applicationContext, source.server, holder.passId, client = routes.client)
+            photo = photos.ticket?.let { BitmapPainter(it.asImageBitmap()) }
+            photoStatus = when {
+                photo != null -> ""
+                photos.failed -> photos.message
+                else -> "Fără fotografie"
+            }
+        }
+    }
+
+    private fun confirmScan(holder: TicketHolder, direction: ScanDirection) {
+        if (ticket.value !== holder || status.value != ScanStatus.Active || confirmed != null) return
+        confirmed = direction
+        counting = true
+        timer.removeCallbacks(clearTicket)
+        val source = api
+        lifecycleScope.launch {
+            val result = source.confirm(holder.passId, direction, offline = online == false)
+            val remaining = withContext(Dispatchers.IO) { source.pendingCount }
+            if (ticket.value !== holder || confirmed != direction) return@launch
+            pending = remaining
+            counts = result
             queued = result.queued
-            pending = withContext(Dispatchers.IO) { source.pendingCount }
-            scansToday = result.scansToday
             counting = false
+            timer.postDelayed(clearTicket, 10_000L)
         }
     }
 
@@ -503,7 +515,10 @@ class MainActivity : ComponentActivity() {
                     holder = ticket.value,
                     photo = photo,
                     photoStatus = photoStatus,
-                    scansToday = scansToday,
+                    scanIn = counts?.scanIn,
+                    scanOut = counts?.scanOut,
+                    confirmed = confirmed,
+                    onConfirm = ::confirmScan,
                     counting = counting,
                     queued = queued,
                     rejected = rejected,
@@ -573,7 +588,10 @@ fun TicketScreen(
     photo: Painter? = null,
     onBrand: () -> Unit = {},
     photoStatus: String = "",
-    scansToday: Int? = null,
+    scanIn: Int? = null,
+    scanOut: Int? = null,
+    confirmed: ScanDirection? = null,
+    onConfirm: (TicketHolder, ScanDirection) -> Unit = { _, _ -> },
     counting: Boolean = false,
     status: ScanStatus = ScanStatus.Waiting
 ) {
@@ -585,130 +603,130 @@ fun TicketScreen(
             onSave = { server = it; onSave(it) }, onQuery = onQuery)
     }
     val colors = MaterialTheme.colorScheme
-    Column(
-        modifier = Modifier.fillMaxSize().background(colors.background)
-            .safeDrawingPadding().padding(horizontal = 16.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
-            Column(
-                modifier = Modifier.widthIn(max = 440.dp).fillMaxWidth()
-                    .verticalScroll(rememberScrollState()).padding(vertical = 32.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Box(
-                    Modifier.size(92.dp, 72.dp).background(status.tint.copy(alpha = 0.12f),
-                        if (status == ScanStatus.Waiting) RoundedCornerShape(50) else MaterialTheme.shapes.large),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_nfc),
-                        contentDescription = stringResource(status.description),
-                        modifier = Modifier.size(48.dp),
-                        tint = status.tint
-                    )
+    var syncOpen by remember { mutableStateOf(false) }
+    if (syncOpen) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { syncOpen = false },
+            title = { Text("Sincronizare") },
+            text = {
+                Column {
+                    Text(syncLabel)
+                    lastSync?.let { Text(java.text.DateFormat.getDateTimeInstance().format(java.util.Date(it))) }
+                    Text("În așteptare: $pending · Respinse: $rejected")
                 }
-                Spacer(Modifier.height(16.dp))
-                Text(stringResource(R.string.scan_ticket), color = colors.onBackground,
-                    style = MaterialTheme.typography.headlineSmall)
-                Text(syncLabel, color = if (syncFailed) colors.error else colors.onSurfaceVariant,
-                    style = MaterialTheme.typography.bodySmall)
-                lastSync?.let {
-                    Text("Ultima sincronizare · " + java.text.DateFormat.getDateTimeInstance(
-                        java.text.DateFormat.SHORT, java.text.DateFormat.SHORT
-                    ).format(java.util.Date(it)), style = MaterialTheme.typography.labelSmall)
-                }
-                if (rejected > 0) Text("Scanări respinse de server: $rejected", color = colors.error)
-                if (pending > 0) Text("Scanări în așteptare: $pending", color = colors.primary)
-                androidx.compose.material3.TextButton(onClick = onRefresh) { Text("Sincronizează acum") }
-                Spacer(Modifier.height(8.dp))
-    
-                Column(
-                    Modifier.fillMaxWidth().background(colors.surfaceContainer, MaterialTheme.shapes.extraLarge)
-                        .padding(16.dp)
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(18.dp)) {
-                        Box(
-                            Modifier.size(100.dp, 126.dp).clip(RoundedCornerShape(14.dp))
-                                .background(colors.surfaceVariant),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            if (holder == null || photo == null) {
-                                Icon(painterResource(R.drawable.ic_photo), null, Modifier.size(32.dp),
-                                    tint = colors.onSurfaceVariant)
-                            } else {
-                                Image(photo, holder.name, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
-                            }
-                        }
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text("Scanări azi", color = colors.onSurfaceVariant, style = MaterialTheme.typography.labelLarge)
-                            Text(if (counting) "…" else scansToday?.toString() ?: "—", color = colors.primary,
-                                style = MaterialTheme.typography.headlineMedium)
-                            if (!counting && holder != null && scansToday == null) {
-                                Text(if (queued) "Salvat local" else "Număr neconfirmat", color = if (queued) colors.primary else colors.error, style = MaterialTheme.typography.bodySmall)
-                            }
-                            if (photoStatus.isNotEmpty()) {
-                                Text(photoStatus, color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
-                            }
-                        }
-                    }
-                    Spacer(Modifier.height(16.dp))
-                    TicketField(stringResource(R.string.holder_name), holder?.name.orEmpty())
-                    TicketField(stringResource(R.string.pass_id), holder?.passId.orEmpty())
-                    TicketField(stringResource(R.string.ticket_type), holder?.ticketType.orEmpty())
-                    if (onVerify != null) {
-                        Text("Cu acordul persoanei, camera verifică automat fața.",
-                            style = MaterialTheme.typography.bodySmall)
-                        GateButton(onClick = onVerify, enabled = !counting, modifier = Modifier.fillMaxWidth()) {
-                            Text("Verifică fața")
-                        }
-                    } else if (status == ScanStatus.Active) {
-                        Text("Verificare facială indisponibilă", style = MaterialTheme.typography.bodySmall)
-                    }
-                }
-                if (status != ScanStatus.Waiting) {
-                    Spacer(Modifier.height(16.dp))
-                    Text(stringResource(status.description), color = status.tint)
-                }
+            },
+            confirmButton = {
+                Button(onClick = { syncOpen = false; onRefresh() }) { Text("Sincronizează acum") }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(onClick = { syncOpen = false }) { Text("Închide") }
             }
-            SettingsButton(Modifier.align(Alignment.TopEnd).padding(top = 8.dp)) {
-                onPauseScanner()
-                dialog = ScannerDialog.Settings
-            }
-        }
-        Button(onClick = onBrand) { Text("Brand scans") }
-        ManualButton { onPauseScanner(); dialog = ScannerDialog.Manual }
-        GateButton(
-            onClick = if (status == ScanStatus.Waiting) onPauseScanner else onNextTicket,
-            modifier = Modifier.widthIn(max = 440.dp).fillMaxWidth().padding(vertical = 16.dp)
-                .heightIn(min = 54.dp)
-        ) {
-            Text(stringResource(when (status) {
-                ScanStatus.Waiting -> R.string.pause_scanner
-                ScanStatus.Paused -> R.string.start_scanner
-                else -> R.string.next_ticket
-            }), fontSize = 17.sp)
-        }
-    }
-}
-
-@Composable
-private fun TicketField(label: String, value: String) {
-    val colors = MaterialTheme.colorScheme
-    val style = TextStyle(fontSize = 17.sp, lineHeight = 24.sp)
-    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), verticalAlignment = Alignment.CenterVertically) {
-        Text(label, Modifier.width(72.dp).padding(vertical = 8.dp),
-            style = style, color = colors.onSurfaceVariant)
-        Spacer(Modifier.width(2.dp).fillMaxHeight().background(colors.outline))
-        Text(
-            value,
-            modifier = Modifier.weight(1f).padding(start = 14.dp)
-                .horizontalScroll(rememberScrollState()),
-            style = style,
-            color = colors.onBackground,
-            minLines = 1,
-            maxLines = 1
         )
+    }
+    BoxWithConstraints(
+        Modifier.fillMaxSize().background(colors.background).safeDrawingPadding().padding(horizontal = 12.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        val short = maxHeight < 400.dp
+        val compact = maxHeight < 540.dp
+        val active = holder != null && status == ScanStatus.Active
+        Column(
+            Modifier.widthIn(max = 620.dp).fillMaxSize().padding(vertical = if (short) 2.dp else 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(if (compact) 2.dp else 10.dp)
+        ) {
+            if (!short || holder == null) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    androidx.compose.material3.TextButton(
+                        onClick = { syncOpen = true }, modifier = Modifier.weight(1f)
+                    ) {
+                        Text((if (pending + rejected > 0) "↑ $pending · ! $rejected   " else "") + syncLabel,
+                            color = if (syncFailed || rejected > 0) colors.error else colors.primary,
+                            maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                    }
+                    SettingsButton(Modifier) { onPauseScanner(); dialog = ScannerDialog.Settings }
+                }
+            }
+            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                if (holder == null) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        if (!short) {
+                            Icon(painterResource(R.drawable.ic_nfc), null,
+                                Modifier.size(if (compact) 48.dp else 80.dp), tint = status.tint)
+                            Text(stringResource(R.string.scan_ticket), style = MaterialTheme.typography.titleLarge)
+                        }
+                        Text(stringResource(status.description), color = status.tint)
+                    }
+                } else {
+                    Row(
+                        Modifier.fillMaxWidth().background(colors.surfaceContainer, MaterialTheme.shapes.large)
+                            .padding(if (compact) 8.dp else 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(Modifier.width(if (compact) 76.dp else 106.dp).heightIn(max = 146.dp)
+                            .aspectRatio(0.78f).clip(RoundedCornerShape(12.dp)).background(colors.surfaceVariant),
+                            contentAlignment = Alignment.Center) {
+                            if (photo != null) Image(photo, holder.name, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+                            else Icon(painterResource(R.drawable.ic_photo), null)
+                        }
+                        Column(Modifier.weight(1f)) {
+                            Text(stringResource(status.description), color = status.tint,
+                                style = MaterialTheme.typography.labelLarge)
+                            Text(holder.name, style = MaterialTheme.typography.titleMedium,
+                                maxLines = if (short) 1 else 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                            Text(holder.passId + " · " + holder.ticketType, style = MaterialTheme.typography.bodySmall)
+                            if (active) Text("Azi · ↓ ${scanIn ?: "—"} in   ↑ ${scanOut ?: "—"} out",
+                                style = MaterialTheme.typography.labelMedium)
+                            if (!compact && photoStatus.isNotEmpty()) Text(photoStatus,
+                                style = MaterialTheme.typography.bodySmall, maxLines = 2)
+                        }
+                    }
+                }
+            }
+            if (holder == null) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = onBrand) { Text("Brand scans") }
+                    Box(Modifier.weight(1f)) { ManualButton { onPauseScanner(); dialog = ScannerDialog.Manual } }
+                }
+            }
+            if (active) {
+                if (confirmed == null) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        GateButton(onClick = { onConfirm(holder, ScanDirection.IN) },
+                            modifier = Modifier.weight(1f).heightIn(min = 52.dp)) { Text("Scan in") }
+                        androidx.compose.material3.OutlinedButton(onClick = { onConfirm(holder, ScanDirection.OUT) },
+                            modifier = Modifier.weight(1f).heightIn(min = 52.dp)) { Text("Scan out") }
+                    }
+                } else {
+                    val action = if (confirmed == ScanDirection.IN) "Scan in" else "Scan out"
+                    val message = when {
+                        counting -> "Se salvează…"
+                        queued -> "Salvat local"
+                        scanIn != null -> "Confirmat"
+                        else -> "Neconfirmat · verifică sincronizarea"
+                    }
+                    Text("$action · $message", color = if (!counting && !queued && scanIn == null) colors.error else colors.primary)
+                }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (onVerify != null && confirmed == null) {
+                    androidx.compose.material3.TextButton(onClick = onVerify, modifier = Modifier.weight(1f)) {
+                        Text("Verifică fața cu acord")
+                    }
+                }
+                GateButton(
+                    onClick = if (status == ScanStatus.Waiting) onPauseScanner else onNextTicket,
+                    enabled = !counting, modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                ) {
+                    Text(stringResource(when (status) {
+                        ScanStatus.Waiting -> R.string.pause_scanner
+                        ScanStatus.Paused -> R.string.start_scanner
+                        else -> R.string.next_ticket
+                    }))
+                }
+            }
+        }
     }
 }
 
@@ -721,7 +739,7 @@ private fun EmptyPreview() {
 @Preview(widthDp = 320, heightDp = 480)
 @Composable
 private fun TicketPreview() {
-    ScannerMemelcTheme { TicketScreen(sampleTicket, onNextTicket = {}, status = ScanStatus.Success) }
+    ScannerMemelcTheme { TicketScreen(sampleTicket, onNextTicket = {}, status = ScanStatus.Active) }
 }
 
 

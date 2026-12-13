@@ -120,6 +120,9 @@ document.addEventListener("visibilitychange",()=>{
   if(!document.hidden) poll();
 });
 window.addEventListener("online",poll);
+function counts(t) {
+  return (t.scans_in_today ?? 0)+" in · "+(t.scans_out_today ?? 0)+" out";
+}
 function ticketRow(t) {
   const initials=t.full_name.trim().split(/\s+/).slice(0,2).map(s=>s[0]).join("").toUpperCase();
   const color=[...t.pass_id].reduce((n,c)=>n+c.charCodeAt(0),0)%5;
@@ -130,7 +133,7 @@ function ticketRow(t) {
     <td class="mono">${esc(t.pass_id)}</td>
     <td><span class="tier ${esc(t.tier)}">${esc(t.tier)}</span></td>
     <td><span class="badge ${esc(t.status)}">${esc(statuses[t.status]||t.status)}</span></td>
-    <td class="center">${t.scans_today}</td>
+    <td class="center">${counts(t)}</td>
     <td><span class="visits">${bars}</span>${visits(t)} / ${sponsors.length}</td>
     <td class="end">${action && !t.wristband_uid?
       `<button class="${t.status==="FRESH"?"showQR":"advance"}" aria-label="${action} ${esc(t.pass_id)}">${action}${icon("right")}</button>`:icon("right")}</td></tr>`;
@@ -155,7 +158,7 @@ function render() {
       <span>${label}<b>${n.toLocaleString()}</b></span><i>${icon(glyph)}</i></button>`;
   }).join("");
   $("#activity").hidden=!isTickets;
-  $("#activity").textContent=`${tickets.reduce((n,t)=>n+t.scans_today,0)} scans today · ${tickets.reduce((n,t)=>n+visits(t),0)} sponsor visits`;
+  $("#activity").textContent=`${tickets.reduce((n,t)=>n+(t.scans_in_today||0),0)} in · ${tickets.reduce((n,t)=>n+(t.scans_out_today||0),0)} out today · ${tickets.reduce((n,t)=>n+visits(t),0)} sponsor visits`;
   $("#status").hidden=$("#tier").hidden=!isTickets;
   search.placeholder=isTickets?"Search name, pass, code, CEI or band":"Search "+page.toLowerCase();
   search.setAttribute("aria-label",search.placeholder);
@@ -385,8 +388,7 @@ function ticketDetail(t,advance=false) {
     </div>
     <p id="ticketUpdate" role="status" hidden></p>
     <form id="edit" autocomplete="off"></form>
-    <div class="line block"><h3>Scans today · <span id="scans">${t.scans_today}</span></h3>
-      <button id="validate" class="secondary">${icon("scan")}Record scan</button></div>
+    <div class="line block"><h3>Scans today · <span id="scans">${counts(t)}</span></h3></div>
     <div class="block"><div class="line"><h3>Sponsor visits</h3><code id="bitmap">0x${t.sponsor_hex}</code></div>
       <div class="checks">${sponsors.map(s=>`<label><input type="checkbox" data-bit="${s.bit}" ${visited(t,s.bit)?"checked":""}>${esc(s.name)}</label>`).join("") || "<p>Add a sponsor to start tracking visits.</p>"}</div>
     </div>
@@ -441,7 +443,7 @@ function ticketDetail(t,advance=false) {
       "Details changed elsewhere. Reopen this ticket before editing.";
     $("#saveEdit").disabled=!current || edited;
     if(!current) return;
-    $("#scans").textContent=current.scans_today;
+    $("#scans").textContent=counts(current);
     $("#bitmap").textContent="0x"+current.sponsor_hex;
     if(!sponsorChange) document.querySelectorAll("[data-bit]").forEach(box=>{
       if(!box.disabled) box.checked=visited(current,Number(box.dataset.bit));
@@ -483,12 +485,6 @@ function ticketDetail(t,advance=false) {
     showEdit();
     updateDetail();
     notify(`${t.full_name} · ${statuses[t.status]} saved.`);
-  });
-  $("#validate").onclick=run(async()=>{
-    const r=await request("/api/validate","POST",{query:t.pass_id});
-    $("#scans").textContent=r.ticket.scans_today;
-    await refresh();
-    notify("Scan recorded. "+r.reason);
   });
   document.querySelectorAll("[data-bit]").forEach(box=>{
     const sponsor=sponsors.find(s=>s.bit===Number(box.dataset.bit));

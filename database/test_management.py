@@ -350,44 +350,70 @@ class ManagementTest(unittest.TestCase):
         self.assertEqual(self.client.delete(route).status_code, 200)
         self.assertEqual(self.ticket()["has_thumbnail"], 0)
 
-    def test_validation_retry_counts_once(self):
-        body = {"query": "PASS-0001", "scan_id": "fba04f20-565d-4717-9e45-000000000001"}
+    def test_explicit_scan_retry_counts_once(self):
+        body = {"direction": "IN", "pass_id": "PASS-0006", "scan_id": "fba04f20-565d-4717-9e45-000000000001"}
         def scan(_):
-            return self.client.post("/api/validate", json=body).json()["ticket"]["scans_today"]
+            return self.client.post("/api/scans", json=body).json()["ticket"]["scans_today"]
         with ThreadPoolExecutor(4) as pool:
             self.assertEqual(list(pool.map(scan, range(8))), [1] * 8)
-        body["query"] = "PASS-0002"
-        self.assertEqual(self.client.post("/api/validate", json=body).status_code, 409)
-        body.update(query="cei-880001", scan_id="fba04f20-565d-4717-9e45-000000000002")
+        body["pass_id"] = "PASS-0002"
+        self.assertEqual(self.client.post("/api/scans", json=body).status_code, 409)
+        body.update(pass_id="PASS-0006", direction="OUT")
+        self.assertEqual(self.client.post("/api/scans", json=body).status_code, 409)
+        body.update(scan_id="fba04f20-565d-4717-9e45-000000000002")
         self.assertEqual(scan(None), 2)
+        row = self.ticket("PASS-0006")
+        self.assertEqual((row["scans_in_today"], row["scans_out_today"]), (1, 1))
+        body.pop("direction")
+        self.assertEqual(self.client.post("/api/scans", json=body).status_code, 422)
 
     def test_offline_scan_replay_after_midnight(self):
         from datetime import datetime, timedelta
         yesterday = datetime.now(self.db.EVENT_ZONE) - timedelta(days=1)
-        body = dict(query="PASS-0001", scan_id="fba04f20-565d-4717-9e45-000000000003",
+        body = dict(direction="OUT", pass_id="PASS-0006", scan_id="fba04f20-565d-4717-9e45-000000000003",
                     scanned_at=int(yesterday.timestamp()))
         for _ in range(2):
-            result = self.client.post("/api/validate", json=body)
+            result = self.client.post("/api/scans", json=body)
             self.assertEqual(result.json()["ticket"]["scans_today"], 0)
         with closing(self.db.get_connection()) as conn:
             row = conn.execute("SELECT scan_count FROM ticket_scans WHERE pass_id=? AND scan_date=?",
-                               (body["query"], yesterday.date().isoformat())).fetchone()
+                               (body["pass_id"], yesterday.date().isoformat())).fetchone()
             self.assertEqual(row[0], 1)
 
-    def test_scans_and_midnight(self):
-        def scan(query):
-            return self.client.post("/api/validate", json={"query": query})
+    def test_concurrent_confirmations_and_daily_reset(self):
+        def confirm(i):
+            response = self.client.post("/api/scans", json={
+                "pass_id": "PASS-0006", "direction": "IN" if i % 2 else "OUT",
+                "scan_id": f"fba04f20-565d-4717-9e45-{i:012d}"
+            })
+            return response.json()["ticket"]["scans_today"]
+
         with patch.object(self.api, "festival_day", return_value="2026-07-10"):
-            self.assertEqual(scan("missing").status_code, 404)
-            self.assertFalse(scan("pass-0007").json()["allowed"])
-            self.assertEqual(self.ticket("PASS-0007")["scans_today"], 1)
             with ThreadPoolExecutor(5) as pool:
-                results = list(pool.map(scan, ["CEI-880001", "BP26-PRE-0001", "PASS-0001"] * 4))
-            self.assertEqual(sorted(r.json()["ticket"]["scans_today"] for r in results), list(range(1, 13)))
-            self.assertEqual(self.ticket()["scans_today"], 12)
+                self.assertEqual(sorted(pool.map(confirm, range(12))), list(range(1, 13)))
+            row = self.ticket("PASS-0006")
+            self.assertEqual((row["scans_in_today"], row["scans_out_today"]), (6, 6))
         with patch.object(self.api, "festival_day", return_value="2026-07-11"):
-            self.assertEqual(self.ticket()["scans_today"], 0)
-            self.assertEqual(scan("pass-0001").json()["ticket"]["scans_today"], 1)
+            self.assertEqual(confirm(1), 0)
+            self.assertEqual(confirm(13), 1)
+            row = self.ticket("PASS-0006")
+            self.assertEqual((row["scans_in_today"], row["scans_out_today"]), (1, 0))
+
+    def test_lookups_never_count(self):
+        self.assertEqual(self.client.post("/api/validate", json={"query": "missing"}).status_code, 404)
+        self.assertEqual(self.client.get("/api/band/04A1B2C3D4").status_code, 200)
+        for query in ("PASS-0006", "CEI-880001", "BP26-PRE-0001", "PASS-0007"):
+            for _ in range(2):
+                ticket = self.client.post("/api/validate", json={
+                    "query": query, "scan_id": "fba04f20-565d-4717-9e45-000000000001"
+                }).json()["ticket"]
+                self.assertEqual(ticket["scans_today"], 0)
+        self.assertEqual(self.client.post("/api/scans", json={
+            "pass_id": "PASS-0007", "direction": "IN",
+            "scan_id": "fba04f20-565d-4717-9e45-000000000001"
+        }).status_code, 409)
+        with closing(self.db.get_connection()) as conn:
+            self.assertEqual(conn.execute("SELECT count(*) FROM scan_actions").fetchone()[0], 0)
 
     def test_sponsors(self):
         new = self.client.post("/admin/sponsors", json={"name":"Test"}).json()

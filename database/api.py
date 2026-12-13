@@ -47,7 +47,12 @@ class RepairRequest(BaseModel):
 class ValidateRequest(BaseModel):
     query: str
     document_only: bool = False
-    scan_id: uuid.UUID | None = None
+
+
+class ScanAction(BaseModel):
+    pass_id: str
+    direction: Literal["IN", "OUT"]
+    scan_id: uuid.UUID
     scanned_at: int | None = None
 
 
@@ -141,6 +146,10 @@ def list_tickets(since: str | None = None):
         SELECT t.*, f.sealed AS _sealed, printf('%X', t.sponsor_bitmap) AS sponsor_hex,
                w.wristband_uid, w.state AS band_state, w.insta_handle, w.bio_tag,
                COALESCE(s.scan_count, 0) AS scans_today,
+               (SELECT count(*) FROM scan_actions a WHERE a.pass_id=t.pass_id
+                AND a.scan_date=s.scan_date AND direction='IN') AS scans_in_today,
+               (SELECT count(*) FROM scan_actions a WHERE a.pass_id=t.pass_id
+                AND a.scan_date=s.scan_date AND direction='OUT') AS scans_out_today,
                i.thumbnail_jxl IS NOT NULL AS has_thumbnail,
                i.face_int5 IS NOT NULL AS has_fingerprint
         FROM tickets t
@@ -173,6 +182,50 @@ def portrait_status(req: PortraitStatusRequest):
         conn.close()
 
 
+def scan_counts(conn, pass_id, day):
+    counts = dict(conn.execute("""
+        SELECT direction, count(*) FROM scan_actions
+        WHERE pass_id=? AND scan_date=? GROUP BY direction
+    """, (pass_id, day)))
+    total = conn.execute("SELECT scan_count FROM ticket_scans WHERE pass_id=? AND scan_date=?",
+                         (pass_id, day)).fetchone()
+    return {"scans_today": total[0] if total else 0,
+            "scans_in_today": counts.get("IN", 0), "scans_out_today": counts.get("OUT", 0)}
+
+
+@app.post("/api/scans")
+def record_scan(req: ScanAction):
+    day = festival_day()
+    with transaction() as conn:
+        prior = conn.execute("SELECT pass_id, direction FROM scan_actions WHERE scan_id=?",
+                             (str(req.scan_id),)).fetchone()
+        if prior:
+            if tuple(prior) != (req.pass_id, req.direction):
+                raise HTTPException(409, "Receipt already used for a different action")
+        else:
+            ticket = conn.execute("""
+                SELECT t.status, w.state FROM tickets t LEFT JOIN wristbands w USING(pass_id)
+                WHERE t.pass_id=?
+            """, (req.pass_id,)).fetchone()
+            if not ticket:
+                raise HTTPException(404, "Unknown ticket")
+            if tuple(ticket) != ("CHECKED_IN", "ACTIVE"):
+                raise HTTPException(409, "Scan requires an active wristband")
+            scan_day = day
+            if req.scanned_at is not None:
+                now = int(time.time())
+                if not now - 7 * 86400 <= req.scanned_at <= now + 300:
+                    raise HTTPException(422, "Offline scan time outside the seven-day sync window")
+                scan_day = min(day, datetime.fromtimestamp(req.scanned_at, EVENT_ZONE).date().isoformat())
+            conn.execute("INSERT INTO scan_actions VALUES (?, ?, ?, ?)",
+                         (str(req.scan_id), req.pass_id, scan_day, req.direction))
+            conn.execute("""
+                INSERT INTO ticket_scans VALUES (?, ?, 1)
+                ON CONFLICT(pass_id, scan_date) DO UPDATE SET scan_count = scan_count + 1
+            """, (req.pass_id, scan_day))
+        return {"ticket": {"pass_id": req.pass_id, **scan_counts(conn, req.pass_id, day)}}
+
+
 @app.post("/api/validate")
 def validate_ticket(req: ValidateRequest):
     q = req.query.strip().upper()
@@ -181,7 +234,7 @@ def validate_ticket(req: ValidateRequest):
     with transaction() as conn:
         row = conn.execute(
             """
-            SELECT t.*, w.wristband_uid
+            SELECT t.*, w.wristband_uid, w.state AS band_state
             FROM tickets t
             LEFT JOIN wristbands w ON w.pass_id = t.pass_id
             WHERE UPPER(t.cei_ref) = ? OR
@@ -191,28 +244,7 @@ def validate_ticket(req: ValidateRequest):
         if not row:
             raise HTTPException(404, "Ticket, pass_id, or CEI not found")
         t = dict(row)
-        # A lost response must not turn a retry into a second visit.
-        first = req.scan_id is None or conn.execute(
-            "INSERT OR IGNORE INTO scan_receipts VALUES (?, ?)", (str(req.scan_id), t["pass_id"])
-        ).rowcount
-        day = festival_day()
-        scan_day = day
-        if req.scan_id and req.scanned_at is not None:
-            now = int(time.time())
-            if not now - 7 * 86400 <= req.scanned_at <= now + 300:
-                raise HTTPException(422, "Offline scan time outside the seven-day sync window")
-            scan_day = min(day, datetime.fromtimestamp(req.scanned_at, EVENT_ZONE).date().isoformat())
-        if first:
-            conn.execute("""
-                INSERT INTO ticket_scans VALUES (?, ?, 1)
-                ON CONFLICT(pass_id, scan_date) DO UPDATE SET scan_count = scan_count + 1
-            """, (t["pass_id"], scan_day))
-        elif conn.execute("SELECT pass_id FROM scan_receipts WHERE scan_id=?",
-                          (str(req.scan_id),)).fetchone()[0] != t["pass_id"]:
-            raise HTTPException(409, "Scan already recorded for a different pass")
-        count = conn.execute("SELECT scan_count FROM ticket_scans WHERE pass_id=? AND scan_date=?",
-                             (t["pass_id"], day)).fetchone()
-        t["scans_today"] = count[0] if count else 0
+        t.update(scan_counts(conn, t["pass_id"], festival_day()))
         t["face_model"] = face.MODEL
     if t["status"] == "REFUNDED" or t["status"] == "BLOCKED":
         return {"allowed": False, "needs_guardian": False, "reason": f"Ticket status is {t['status']}", "ticket": t}
@@ -475,7 +507,7 @@ def register_mock_ticket(req: RegisterMockTicketRequest):
         # Return existing ticket if this CEI is already registered
         existing = conn.execute(
             """
-            SELECT t.*, w.wristband_uid
+            SELECT t.*, w.wristband_uid, w.state AS band_state
             FROM tickets t
             LEFT JOIN wristbands w ON w.pass_id = t.pass_id
             WHERE UPPER(COALESCE(t.cei_ref, '')) = ?

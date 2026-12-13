@@ -117,6 +117,14 @@ CREATE TABLE IF NOT EXISTS ticket_scans (
     PRIMARY KEY (pass_id, scan_date)
 );
 
+CREATE TABLE IF NOT EXISTS scan_actions (
+    scan_id TEXT PRIMARY KEY,
+    pass_id TEXT NOT NULL REFERENCES tickets(pass_id) ON DELETE CASCADE,
+    scan_date TEXT NOT NULL,
+    direction TEXT NOT NULL CHECK(direction IN ('IN','OUT'))
+);
+CREATE INDEX IF NOT EXISTS scan_actions_day ON scan_actions(pass_id, scan_date, direction);
+
 CREATE TABLE IF NOT EXISTS scan_receipts (
     scan_id TEXT PRIMARY KEY,
     pass_id TEXT NOT NULL REFERENCES tickets(pass_id) ON DELETE CASCADE
