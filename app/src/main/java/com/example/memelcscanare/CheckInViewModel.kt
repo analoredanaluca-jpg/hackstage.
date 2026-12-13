@@ -195,7 +195,7 @@ class CheckInViewModel : ViewModel() {
             CeiReadResult(
                 summary = "Non-NFC ID · $docNumber",
                 documentNumber = docNumber,
-                fullName = current.documentCheck?.name.orEmpty(),
+                fullName = current.documentCheck?.name.orEmpty().ifBlank { mrz?.fullName.orEmpty() },
                 dateOfBirth = mrz?.birthDate?.let { formatMrzDobToIso(it) }
                     ?: current.documentCheck?.dob.orEmpty(),
                 nationality = ""
@@ -212,6 +212,7 @@ class CheckInViewModel : ViewModel() {
                 state = CheckInState.DOCUMENT_CHECK,
                 documentCheck = DocumentCheck(
                     number = state.mrzData?.documentNumber.orEmpty(),
+                    name = state.mrzData?.fullName.orEmpty(),
                     dob = formatMrzDobToIso(state.mrzData?.birthDate.orEmpty())
                 ),
                 errorMessage = null

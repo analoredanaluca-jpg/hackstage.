@@ -108,6 +108,7 @@ fun MrzScannerView(
     modifier: Modifier = Modifier
 ) {
     val recognizer = remember { TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS) }
+    val capture = remember { MrzCapture() }
     val handled = remember { AtomicBoolean(false) }
 
     Column(
@@ -126,7 +127,7 @@ fun MrzScannerView(
             CameraAnalysisPreview(
                 onAnalyze = { imageProxy ->
                     analyzeMrzText(imageProxy, recognizer) { mrz ->
-                        if (handled.compareAndSet(false, true)) {
+                        if (capture.ready(mrz, android.os.SystemClock.elapsedRealtime()) && handled.compareAndSet(false, true)) {
                             onMrzCaptured(mrz)
                         }
                     }
@@ -269,6 +270,8 @@ private fun analyzeMrzText(
 // and trailing fillers can be cropped without changing the chip access key.
 private val td1Document = Regex("^[IAC][A-Z0-9<][A-Z]{3}([A-Z0-9<]{9}[0-9])")
 private val td1Dates = Regex("^([0-9]{7})[MFX<]([0-9]{7})")
+private val nameHeader = Regex("^[PIAC][A-Z0-9<][A-Z]{3}")
+private val nameField = Regex("[A-Z]+(?:<[A-Z]+)*<{2,}[A-Z]+(?:<[A-Z]+)*<*")
 private val td3Fields = Regex("^([A-Z0-9<]{9}[0-9])[A-Z<]{3}([0-9]{7})[MFX<]([0-9]{7})")
 
 private fun checkedMrz(document: String, birth: String, expiry: String): MrzData? {
@@ -280,19 +283,45 @@ private fun checkedMrz(document: String, birth: String, expiry: String): MrzData
     return MrzData(number, checked(birth) ?: return null, checked(expiry) ?: return null)
 }
 
+// OCR may find the access key before the name. Never require a name for chip access.
+internal class MrzCapture {
+    private var partial: MrzData? = null
+    private var firstSeen = 0L
+
+    fun ready(mrz: MrzData, now: Long): Boolean {
+        if (mrz.fullName.isNotBlank()) return true
+        if (partial != mrz) {
+            partial = mrz
+            firstSeen = now
+        }
+        return now - firstSeen >= 800L
+    }
+}
+
+private fun mrzName(field: String?): String {
+    if (field == null || !nameField.matches(field)) return ""
+    return field.split('<').filter { it.isNotEmpty() }.joinToString(" ")
+}
+
 fun parseMrz(rawText: String): MrzData? {
     val lines = rawText.uppercase().lines()
         .map { it.filterNot(Char::isWhitespace).replace('«', '<') }
-        .filter { it.length >= 15 }
+        .filter { it.length >= 15 || "<<" in it }
 
     for (i in 0 until lines.lastIndex) {
         val document = td1Document.find(lines[i])?.groupValues ?: continue
         val dates = td1Dates.find(lines[i + 1])?.groupValues ?: continue
-        checkedMrz(document[1], dates[1], dates[2])?.let { return it }
+        checkedMrz(document[1], dates[1], dates[2])?.let {
+            return it.copy(fullName = mrzName(lines.getOrNull(i + 2)))
+        }
     }
-    for (line in lines) {
+    for ((i, line) in lines.withIndex()) {
         val fields = td3Fields.find(line)?.groupValues ?: continue
-        checkedMrz(fields[1], fields[2], fields[3])?.let { return it }
+        checkedMrz(fields[1], fields[2], fields[3])?.let {
+            // TD2 IDs and TD3 passports put the name after the type and issuer.
+            val header = lines.getOrNull(i - 1)?.takeIf { nameHeader.containsMatchIn(it) }
+            return it.copy(fullName = mrzName(header?.drop(5)))
+        }
     }
     return null
 }

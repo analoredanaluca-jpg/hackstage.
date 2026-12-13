@@ -39,7 +39,8 @@ data class DocumentCheck(
 data class MrzData(
     val documentNumber: String,
     val birthDate: String, // YYMMDD
-    val expiryDate: String // YYMMDD
+    val expiryDate: String, // YYMMDD
+    val fullName: String = ""
 )
 
 data class CeiReadResult(

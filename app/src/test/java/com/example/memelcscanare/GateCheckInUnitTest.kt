@@ -21,6 +21,7 @@ class GateCheckInUnitTest {
         assertEquals("AB123456", parsed?.documentNumber)
         assertEquals("030412", parsed?.birthDate)
         assertEquals("300515", parsed?.expiryDate)
+        assertEquals("POPESCU ANDREI", parsed?.fullName)
     }
 
     @Test
@@ -35,6 +36,40 @@ class GateCheckInUnitTest {
         assertEquals("059876543", parsed?.documentNumber)
         assertEquals("980515", parsed?.birthDate)
         assertEquals("300515", parsed?.expiryDate)
+        assertEquals("POPESCU ANDREI", parsed?.fullName)
+    }
+
+    @Test
+    fun twoLineIdPrefillsNonChipRegistration() {
+        val mrz = requireNotNull(parseMrz("IDROUPOPESCU<<ANA<MARIA<<<<<<<<<\nAB123456<4ROU0304122F3005154"))
+        val vm = CheckInViewModel()
+        vm.startRegisterTicket()
+        vm.onTicketQrScanned("PASS-99")
+        vm.onMrzCaptured(mrz)
+        vm.proceedNonNfcId()
+        assertEquals(CheckInState.REGISTER_TICKET, vm.uiState.value.state)
+        assertEquals("POPESCU ANA MARIA", vm.uiState.value.regFullName)
+    }
+
+    @Test
+    fun threeLineIdPrefillsManualCheck() {
+        val mrz = requireNotNull(parseMrz("IDROUAB123456<4\n0304122F3005154ROU\nPOP<<ANA"))
+        val vm = CheckInViewModel()
+        vm.startIdMrzScan()
+        vm.onMrzCaptured(mrz)
+        vm.startDocumentCheck()
+        assertEquals("POP ANA", vm.uiState.value.documentCheck?.name)
+    }
+
+    @Test
+    fun capturePrefersNameButAllowsCroppedDocuments() {
+        val capture = MrzCapture()
+        val key = MrzData("AB123456", "030412", "300515")
+        assertTrue(!capture.ready(key, 0))
+        assertTrue(capture.ready(key.copy(fullName = "POP ANA"), 100))
+        val other = key.copy(documentNumber = "AB123457")
+        assertTrue(!capture.ready(other, 900))
+        assertTrue(capture.ready(other, 1700))
     }
 
     @Test
