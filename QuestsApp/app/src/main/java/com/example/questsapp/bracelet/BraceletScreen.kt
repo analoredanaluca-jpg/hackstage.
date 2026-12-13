@@ -215,7 +215,7 @@ fun BraceletScreen(vm: QuestsViewModel, onBack: () -> Unit, onOpenRewards: () ->
                 is Stage.Added -> PointsCard(s.scan, s.added, balance, onOpenRewards, onBackToOptions = { stage = Stage.Choose(s.scan) })
                 is Stage.Customize -> CustomizeForm(
                     scan = s.scan,
-                    socialUnlocked = socialUnlocked,
+                    socialUnlocked = socialUnlocked || s.scan.customization.socialLink.isNotBlank(),
                     onUnlockSocial = { socialUnlocked = true },
                     onSave = { medical, url -> error = null; stage = Stage.Writing(s.scan, medical, url) },
                 )
@@ -443,7 +443,7 @@ private fun CustomizeForm(
         }
         Spacer(Modifier.height(6.dp))
         Text(
-            "A compatible wristband app can read your Instagram, TikTok or Linktree link. A normal phone tap won’t open it automatically.",
+            "Saving Instagram makes your profile public on tap. Phones may ask before opening it. TikTok and Linktree stay in the wristband app. Clear the field to remove your link.",
             color = MUTED, fontSize = 12.sp, lineHeight = 17.sp,
         )
         Spacer(Modifier.height(14.dp))
@@ -477,16 +477,15 @@ private fun CustomizeForm(
     Spacer(Modifier.height(18.dp))
     ActionButton("SAVE TO WRISTBAND →", enabled = true, onClick = {
         val medical = MedicalProfile(allergies, conditions, treatment, bloodGroup, contact)
-        val url: String? = if (!socialUnlocked || social.isBlank()) {
-            // Fără deblocare păstrăm linkul deja scris pe brățară (dacă există).
-            existing.socialLink.ifBlank { null }
+        val url: String? = if (social.isBlank()) {
+            null
         } else {
             when (val r = ContentSanitizer.sanitizeSocialLink(social, platform)) {
                 is SanitizationResult.Accepted -> r.httpsUrl
                 is SanitizationResult.Rejected -> { formError = r.reason; return@ActionButton }
             }
         }
-        if (medical.isEmpty && url == null) {
+        if (medical.isEmpty && url == null && existing == WristbandCustomization()) {
             formError = "Fill in at least one field or add a social link."
             return@ActionButton
         }

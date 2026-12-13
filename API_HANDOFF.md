@@ -60,7 +60,7 @@ The scanner displays local error codes. E101–E103 cover NFC read, disabled and
 
 ## How a cache miss becomes a request
 
-1. Read the physical NFC UID as uppercase hexadecimal without separators. Read the first usable cached NDEF text record. The parser supports NDEF Text, plain text MIME and unknown records decoded as UTF-8. It skips payloads over 512 bytes.
+1. Read the physical NFC UID as uppercase hexadecimal without separators. Check the RAW v2 envelope below first. Only for legacy cards, read the first usable cached NDEF text record. The parser supports NDEF Text, plain text MIME and unknown records decoded as UTF-8. It skips payloads over 512 bytes.
 2. If the trimmed text matches `[A-Za-z0-9._-]{1,128}`, send it to `POST /api/validate`. Manual entry uses the same endpoint with a trimmed query of 1–128 characters and no UID. The server accepts a pass ID, ticket code or CEI reference, case-insensitively.
 3. If there is no usable ticket text, look up the physical UID with `GET /api/band/{uid}`. A validation HTTP 404 also falls back to this lookup when a UID exists. An explicit denial, guardian requirement or network error ends the lookup.
 4. A signed payload such as `PASS-0001|A|GA|04A1B2C3D4|<signature>` contains pipes and follows the UID path. The app does not verify its signature. UID lookup alone does not prove a band is authentic.
@@ -120,7 +120,7 @@ Manual entry always validates a ticket. Test a UID with the band request above o
 
 ## RAW v2 card layout
 
-Gate and QuestsApp compile [the same codec](shared/RawBand.kt). Write **one TNF_UNKNOWN NDEF record** with no ID or type. All integers use big-endian byte order. The hardware UID is never a field in the payload. For checksums and API lookups use uppercase hexadecimal without separators.
+Gate and QuestsApp compile [the same codec](shared/RawBand.kt). Issue **one TNF_UNKNOWN NDEF record** with no ID or type. After customization the only other supported layout is a well-known URI record first, followed by that same binary record. QuestsApp uses Android `createUri("https://www.instagram.com/<handle>")` with prefix byte 0x02, no ID, query or fragment. Reject reordered, duplicate or unrecognized public records. Preserve the URI when stamping or repairing. All integers use big-endian byte order. The hardware UID is never a field in the payload. For checksums and API lookups use uppercase hexadecimal without separators.
 
 | Field | Bytes | Contents |
 | --- | ---: | --- |
@@ -136,7 +136,7 @@ Gate and QuestsApp compile [the same codec](shared/RawBand.kt). Write **one TNF_
 
 `band_digest` is the first 16 bytes of SHA-256 through the signature in lowercase hex. The server and offline snapshot use it to check the immutable section. A checksum detects accidental damage. Visits and extensions are editable and must never authorize admission or rewards. The NDEF wrapper adds three bytes for payloads up to 255 bytes and six above that. PASS-0001 with GA takes 40 bytes, or 391 with a face.
 
-[Extension conversion](shared/BandNdef.kt) uses type 1 for URI payload bytes, 2 for the UTF-8 medical fields after `MED `, 3 for the original QuestsApp points bytes and 4 for one preserved NDEF record. Preserve unknown extension types across edits. These fields are public. Social links require a compatible reader.
+[Extension conversion](shared/BandNdef.kt) uses type 1 for URI payload bytes, 2 for the UTF-8 medical fields after `MED `, 3 for the original QuestsApp points bytes and 4 for one preserved NDEF record. Preserve unknown extension types across edits. These fields are public. An explicitly published Instagram profile replaces the embedded social URI. Other links stay embedded. The public URI is editable, outside the signature and checksum, and must never be used to identify a guest. Keep it off the server and out of the ticket cache. The API's `ndef_bytes` covers issuance only. For edits check the entire serialized NDEF message against tag capacity, including the additional 19 bytes plus handle length for Instagram.
 
 ## Issue and verify
 

@@ -8,6 +8,8 @@ import android.nfc.TagLostException
 import android.nfc.tech.Ndef
 import ro.hackstage.band.RawBand
 import ro.hackstage.band.extraOf
+import ro.hackstage.band.isInstagramProfile
+import ro.hackstage.band.publicProfile
 import ro.hackstage.band.rawMessage
 import ro.hackstage.band.readRaw
 import ro.hackstage.band.record
@@ -41,6 +43,11 @@ private const val MEDICAL_PREFIX = "MED "
 
 object WristbandRecords {
 
+    internal fun details(raw: RawBand, records: Array<out NdefRecord>): NdefMessage? {
+        val fields = listOfNotNull(publicProfile(records)) + raw.extras.mapNotNull { it.record() }
+        return fields.takeIf { it.isNotEmpty() }?.let { NdefMessage(it.toTypedArray()) }
+    }
+
     /** Citește personalizarea noastră existentă de pe brățară, dacă există. */
     fun readCustomization(message: NdefMessage?): WristbandCustomization {
         val records = message?.records.orEmpty()
@@ -70,9 +77,17 @@ object WristbandRecords {
             val record = field.record()
             record != null && (isOurUri(record) || isOurMedical(record))
         }.toMutableList()
-        if (!socialUrl.isNullOrBlank()) fields.add(extraOf(NdefRecord.createUri(socialUrl)))
+        val profile = socialUrl?.takeIf { it.isNotBlank() }?.let {
+            val result = ContentSanitizer.sanitizeSocialLink(it, SocialPlatform.INSTAGRAM)
+            require(result is SanitizationResult.Accepted) { "Invalid social profile" }
+            val uri = NdefRecord.createUri(result.httpsUrl)
+            if (isInstagramProfile(result.httpsUrl)) uri else {
+                fields.add(extraOf(uri))
+                null
+            }
+        }
         if (!medical.isEmpty) fields.add(RawBand.Extra(RawBand.MEDICAL, medicalPayload(medical).toByteArray()))
-        return rawMessage(raw.encode(uid, fields = fields))
+        return rawMessage(raw.encode(uid, fields = fields), profile)
     }
 
     private fun medicalPayload(m: MedicalProfile): String = listOf(
@@ -84,9 +99,13 @@ object WristbandRecords {
         .replace(Regex("\\s+"), " ")
         .replace(';', ',')
 
-    // Gate nu scrie niciodată recorduri URI, deci orice URI de pe brățară e linkul nostru social.
-    private fun isOurUri(r: NdefRecord): Boolean =
-        (r.tnf == NdefRecord.TNF_WELL_KNOWN && r.type.contentEquals(NdefRecord.RTD_URI)) || r.tnf == NdefRecord.TNF_ABSOLUTE_URI
+    // Leave unrelated legacy links untouched when the guest changes their profile.
+    private fun isOurUri(r: NdefRecord): Boolean {
+        if (r.tnf != NdefRecord.TNF_ABSOLUTE_URI &&
+            !(r.tnf == NdefRecord.TNF_WELL_KNOWN && r.type.contentEquals(NdefRecord.RTD_URI))) return false
+        val url = r.toUri()?.toString() ?: return false
+        return ContentSanitizer.sanitizeSocialLink(url) is SanitizationResult.Accepted
+    }
 
     private fun isOurMedical(r: NdefRecord): Boolean = decodeText(r)?.startsWith(MEDICAL_PREFIX) == true
 
@@ -222,7 +241,11 @@ object ContentSanitizer {
         }
         // Formă unică, sigură la deschidere: https://www.instagram.com/handle (fără slash final sau parametri).
         val canonicalHost = if (platformOfHost == SocialPlatform.LINKTREE) platformOfHost.domain else "www.${platformOfHost.domain}"
-        return SanitizationResult.Accepted("https://$canonicalHost/${segments.joinToString("/")}")
+        val url = "https://$canonicalHost/${segments.joinToString("/")}"
+        if (platformOfHost == SocialPlatform.INSTAGRAM && !isInstagramProfile(url)) {
+            return SanitizationResult.Rejected("Enter an Instagram handle or a profile link, without a post or reel.")
+        }
+        return SanitizationResult.Accepted(url)
     }
 
     private fun containsDisallowedWord(value: String): Boolean =

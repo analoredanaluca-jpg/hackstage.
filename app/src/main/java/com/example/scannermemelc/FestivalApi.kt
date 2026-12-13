@@ -67,6 +67,9 @@ internal fun bandLookup(uid: String?, records: Array<out NdefRecord>): Lookup {
     } catch (_: Exception) {
         return Lookup(damaged = true)
     }
+    // Never fall back to UID-only admission for a stripped or damaged profile band.
+    if (records.firstOrNull()?.let { it.tnf == NdefRecord.TNF_WELL_KNOWN &&
+            it.type.contentEquals(NdefRecord.RTD_URI) } == true) return Lookup(damaged = true)
     if (records.firstOrNull()?.tnf == NdefRecord.TNF_UNKNOWN &&
         records.first().payload.any { it.toInt() !in 32..126 }) return Lookup(damaged = true)
     val text = records.firstNotNullOfOrNull { record ->

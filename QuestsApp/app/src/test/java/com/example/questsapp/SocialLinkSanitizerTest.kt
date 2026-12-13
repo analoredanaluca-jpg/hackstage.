@@ -38,6 +38,10 @@ class SocialLinkSanitizerTest {
         rejected("https://instagram.com.evil.com/x")
         rejected("https://www.instagram.com/")
         rejected("https://www.instagram.com/a%2Fb")
+        rejected("https://www.instagram.com/reel/123")
+        rejected("https://www.instagram.com/..")
+        rejected("@a..b", SocialPlatform.INSTAGRAM)
+        rejected("a".repeat(31), SocialPlatform.INSTAGRAM)
         rejected("javascript:alert(1)")
         rejected("casmin", null)
     }

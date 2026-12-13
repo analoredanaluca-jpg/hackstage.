@@ -11,6 +11,8 @@ import android.util.Base64
 import ro.hackstage.band.RawBand
 import ro.hackstage.band.extraOf
 import ro.hackstage.band.isRaw
+import ro.hackstage.band.publicProfile
+import ro.hackstage.band.rawRecord
 import ro.hackstage.band.rawMessage
 import ro.hackstage.band.readRaw
 import org.json.JSONObject
@@ -103,7 +105,8 @@ internal fun localBandStatus(uid: String, message: NdefMessage?): String {
             ?: return "Unreadable RAW data · Check version, integrity and physical UID"
         return "RAW v2 · ${message!!.byteArrayLength} bytes used · ${raw.visits.countOneBits()} visits\n" +
             (if (raw.face != null) "Encrypted face present" else "No face enrollment") +
-            " · ${raw.extras.size} extra fields"
+            " · ${raw.extras.size} extra fields" +
+            (if (publicProfile(records) != null) " · Instagram tap link" else "")
     }
     val first = records.firstOrNull()
     val ticket = when {
@@ -144,7 +147,7 @@ internal fun planRepair(binding: RepairBinding, message: NdefMessage?, capacity:
     var removing = records.any(::isFaceRecord) && target.face == null
     if (records.any(::isRaw)) {
         val current = runCatching { readRaw(binding.uid, records) }.getOrNull()
-        val old = current ?: records.singleOrNull()?.takeIf { it.id.isEmpty() }
+        val old = current ?: runCatching { rawRecord(records) }.getOrNull()
             ?.let { target.recover(binding.uid, it.payload) }
             ?: return BandReport("RAW data is damaged, mixed or belongs to another UID. Cannot safely preserve it. Replace the band.")
         if (old.passId != binding.passId) return BandReport("Ticket conflict. Check the binding at the desk.")
@@ -181,7 +184,7 @@ internal fun planRepair(binding: RepairBinding, message: NdefMessage?, capacity:
             else -> "Convert legacy ticket to RAW v2"
         }
     }
-    val updated = rawMessage(target.encode(binding.uid, visits, extras))
+    val updated = rawMessage(target.encode(binding.uid, visits, extras), publicProfile(records))
     val used = updated.byteArrayLength
     val face = if (target.face != null) "Restore encrypted face" else "No server face enrollment"
     if (updated == message) {
@@ -191,7 +194,8 @@ internal fun planRepair(binding: RepairBinding, message: NdefMessage?, capacity:
     if (capacity != null && used > capacity) return BandReport("Needs $used bytes · ${used-capacity} bytes short. No changes made.")
     val before = message?.byteArrayLength ?: 0
     val free = capacity?.let { " · ${it-used} bytes free" }.orEmpty()
-    val summary = "$action\n$before → $used bytes$free\n${visits.countOneBits()} visits · ${extras.size} extra fields\n" +
+    val link = if (publicProfile(records) != null) "\nKeep Instagram tap link" else ""
+    val summary = "$action$link\n$before → $used bytes$free\n${visits.countOneBits()} visits · ${extras.size} extra fields\n" +
         if (removing) "Remove stale face data · No server enrollment" else face
     return BandReport(summary, RepairPlan(binding, message, updated, capacity == null))
 }

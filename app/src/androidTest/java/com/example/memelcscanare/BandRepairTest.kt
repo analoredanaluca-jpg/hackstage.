@@ -86,6 +86,31 @@ class BandRepairTest {
         assertNull(planRepair(binding, old, 40, true).plan)
     }
 
+    @Test fun preserveInstagramThroughStampAndRepair() {
+        val uid = binding.uid
+        val profile = NdefRecord.createUri("https://www.instagram.com/demo")
+        val bytes = binding.raw().encode(uid, 5)
+        val card = NdefMessage(rawMessage(bytes, profile).toByteArray())
+        val raw = com.example.scannermemelc.bandLookup(uid, card.records).raw!!
+        assertEquals(binding.raw().digest, raw.digest)
+        assertTrue(planRepair(binding, card, 492, true).verified)
+        val stamped = rawMessage(raw.encode(uid, 7), publicProfile(card.records))
+        assertEquals(profile, stamped.records.first())
+        assertEquals(7L, readRaw(uid, stamped.records)!!.visits)
+        val damaged = bytes.clone()
+        damaged[15] = (damaged[15].toInt() xor 1).toByte()
+        val broken = rawMessage(damaged, profile)
+        assertEquals(card, planRepair(binding, broken, card.byteArrayLength, true).plan!!.replacement)
+        assertNull(planRepair(binding, broken, card.byteArrayLength - 1, true).plan)
+        val binary = card.records.last()
+        for (invalid in listOf(NdefMessage(profile), NdefMessage(binary, profile),
+            NdefMessage(profile, profile, binary), NdefMessage(profile, binary, binary),
+            NdefMessage(NdefRecord.createUri("https://example.org/demo"), binary))) {
+            assertTrue(com.example.scannermemelc.bandLookup(uid, invalid.records).damaged)
+            assertNull(planRepair(binding, invalid, 492, true).plan)
+        }
+    }
+
     @Test fun recoverDamagedSignatureButNeverInventMissingVisits() {
         val bytes = binding.raw().encode(binding.uid, 5)
         val damaged = bytes.clone()

@@ -3,7 +3,10 @@ package com.example.memelcscanare
 import android.graphics.Bitmap
 import androidx.test.platform.app.InstrumentationRegistry
 import com.example.scannermemelc.FestivalApi
-import com.example.scannermemelc.Lookup
+import android.nfc.NdefRecord
+import com.example.scannermemelc.ScanDirection
+import com.example.scannermemelc.bandLookup
+import ro.hackstage.band.rawMessage
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Assume.assumeTrue
@@ -23,8 +26,13 @@ class ThumbnailIntegrationTest {
                 val api = FestivalApi(server, cache)
                 assertTrue(api.healthy())
                 assertTrue(api.sync())
-                val band = api.scan(Lookup(uid = "04A1B2C3D4")) {}
+                val uid = "04A1B2C3D4"
+                val raw = getRepairBinding(server, uid).raw()
+                val message = rawMessage(raw.encode(uid), NdefRecord.createUri("https://www.instagram.com/demo"))
+                val input = bandLookup(uid, message.records)
+                val band = api.scan(input) {}
                 val pass = requireNotNull(band.holder).passId
+                val before = requireNotNull(api.countsFor(pass)?.scansToday)
                 val doc = GateApiClient.fetchTickets(server).getOrThrow().first { it.passId == pass }.ceiRef
                 assertFalse(GateApiClient.hasPortrait(server, doc))
                 val jpeg = ByteArrayOutputStream().apply {
@@ -34,8 +42,10 @@ class ThumbnailIntegrationTest {
                 val saved = loadPhotos(context, server, pass, jpeg, mayStore = true)
                 assertEquals("Thumbnail saved", saved.message)
                 assertTrue(GateApiClient.hasPortrait(server, doc))
-                val next = api.scan(Lookup(uid = "04A1B2C3D4")) {}
-                assertEquals(band.scansToday!! + 1, next.scansToday)
+                val next = api.scan(input) {}
+                assertEquals(before, api.countsFor(pass)?.scansToday)
+                val confirmed = api.confirm(pass, ScanDirection.IN, offline = false)
+                assertEquals(before + 1, confirmed.scansToday)
                 val read = loadPhotos(context, server, next.holder!!.passId)
                 assertEquals("Photo on file", read.message)
                 assertEquals(256, read.ticket?.height)

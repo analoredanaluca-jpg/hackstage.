@@ -65,7 +65,10 @@ class FaceIntegrationTest {
         val lost = NdefMessage(NdefRecord.createTextRecord("en", pass))
         assertEquals(message, planRepair(binding, lost, 391, true).plan!!.replacement)
         assertNull(planRepair(binding, lost, 390, true).plan)
-        val input = bandLookup(uid, NdefMessage(message.toByteArray()).records)
+        val linked = rawMessage(raw.encode(uid), NdefRecord.createUri("https://www.instagram.com/demo"))
+        assertTrue(linked.byteArrayLength <= 492)
+        assertTrue(planRepair(binding, linked, 492, true).verified)
+        val input = bandLookup(uid, NdefMessage(linked.toByteArray()).records)
         assertEquals(binding.raw().digest, input.raw?.digest)
         val cache = java.io.File(context.cacheDir, "raw-fixture.zip")
         try {
