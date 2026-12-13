@@ -35,6 +35,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.annotation.DrawableRes
+import androidx.compose.ui.composed
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.res.imageResource
+import com.example.questsapp.R
 import androidx.compose.foundation.Image
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clipToBounds
@@ -88,16 +93,34 @@ private val NOISE_TILE: Bitmap by lazy {
     Bitmap.createBitmap(pixels, size, size, Bitmap.Config.ARGB_8888)
 }
 
-fun Modifier.grain(): Modifier = drawWithCache {
-    val scale = GRAIN_DP * density
-    val paint = Paint().apply {
-        isFilterBitmap = true
-        shader = BitmapShader(NOISE_TILE, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT).apply {
-            setLocalMatrix(Matrix().apply { setScale(scale, scale) })
+/**
+ * true = textura originală de pe site-ul BP (res/drawable-nodpi/grain.webp).
+ * false = textura generată de noi, de mai sus.
+ */
+private const val USE_ORIGINAL_GRAIN = true
+
+/** Cât de vizibilă e textura originală (0 = deloc, 1 = complet). Mai mare = se vede mai tare. */
+private const val ORIGINAL_GRAIN_ALPHA = 0.06f
+
+/** Mărimea unui pixel din textura originală, în dp (1 = ca pe site). */
+private const val ORIGINAL_GRAIN_DP = 1f
+
+fun Modifier.grain(): Modifier = composed {
+    val tile: Bitmap? =
+        if (USE_ORIGINAL_GRAIN) ImageBitmap.imageResource(R.drawable.grain).asAndroidBitmap() else null
+    drawWithCache {
+        val bitmap = tile ?: NOISE_TILE
+        val scale = (if (tile != null) ORIGINAL_GRAIN_DP else GRAIN_DP) * density
+        val paint = Paint().apply {
+            isFilterBitmap = true
+            if (tile != null) alpha = (ORIGINAL_GRAIN_ALPHA * 255).toInt()
+            shader = BitmapShader(bitmap, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT).apply {
+                setLocalMatrix(Matrix().apply { setScale(scale, scale) })
+            }
         }
-    }
-    onDrawBehind {
-        drawIntoCanvas { it.nativeCanvas.drawRect(0f, 0f, size.width, size.height, paint) }
+        onDrawBehind {
+            drawIntoCanvas { it.nativeCanvas.drawRect(0f, 0f, size.width, size.height, paint) }
+        }
     }
 }
 
