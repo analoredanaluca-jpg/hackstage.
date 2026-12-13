@@ -57,7 +57,9 @@ import com.example.questsapp.rewards.ui.DarkDialog
 import com.example.questsapp.rewards.ui.GhostButton
 import com.example.questsapp.rewards.ui.fmt
 import com.example.questsapp.ui.*
+import com.example.questsapp.data.QuestPointsConfig
 import kotlinx.coroutines.launch
+import ro.hackstage.band.Booth
 
 /** Prețul simulat pentru deblocarea linkului social (demo, fără plată reală). */
 private const val SOCIAL_UNLOCK_PRICE = "10,00 RON"
@@ -65,7 +67,7 @@ private const val SOCIAL_UNLOCK_PRICE = "10,00 RON"
 /** Pașii ecranului: scanare → alegere → (puncte adăugate | personalizare → scriere → salvat). */
 private sealed interface Stage {
     data object Scan : Stage
-    data class Choose(val scan: BraceletRead.Scanned) : Stage
+    data class Choose(val scan: BraceletRead.Scanned, val completedBooths: List<Booth> = emptyList()) : Stage
     data class Added(val scan: BraceletRead.Scanned, val added: Int) : Stage
     data class Customize(val scan: BraceletRead.Scanned) : Stage
     data class Writing(val scan: BraceletRead.Scanned, val medical: MedicalProfile, val socialUrl: String?) : Stage
@@ -90,7 +92,13 @@ fun BraceletScreen(vm: QuestsViewModel, onBack: () -> Unit, onOpenRewards: () ->
                 val read = readWristband(tag)
                 activity.runOnUiThread {
                     when (read) {
-                        is BraceletRead.Scanned -> { error = null; stage = Stage.Choose(read) }
+                        is BraceletRead.Scanned -> {
+                            error = null
+                            scope.launch {
+                                val completed = vm.syncBoothVisits(read.visits)
+                                stage = Stage.Choose(read, completed)
+                            }
+                        }
                         is BraceletRead.Error -> error = read.message
                     }
                 }
@@ -116,19 +124,20 @@ fun BraceletScreen(vm: QuestsViewModel, onBack: () -> Unit, onOpenRewards: () ->
 
     // Citim doar cât timp ecranul e în față; la revenirea din setări verificăm iar dacă NFC e pornit.
     val lifecycleOwner = LocalLifecycleOwner.current
-    DisposableEffect(lifecycleOwner, reader) {
+    // Let Android dispatch the next tap after a successful write.
+    val interceptTags = stage !is Stage.Saved
+    DisposableEffect(lifecycleOwner, reader, interceptTags) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_RESUME -> {
                     nfc = reader.availability()
-                    reader.start()
+                    if (interceptTags) reader.start()
                 }
                 Lifecycle.Event.ON_PAUSE -> reader.stop()
                 else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
-        if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) reader.start()
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
             reader.stop()
@@ -202,6 +211,7 @@ fun BraceletScreen(vm: QuestsViewModel, onBack: () -> Unit, onOpenRewards: () ->
                 Stage.Scan -> ScanCard("WAITING FOR WRISTBAND…", "Hold the wristband against the back of your phone for 1–2 seconds.")
                 is Stage.Choose -> ChooseCard(
                     scan = s.scan,
+                    completedBooths = s.completedBooths,
                     onAddPoints = {
                         val points = s.scan.points ?: return@ChooseCard
                         scope.launch {
@@ -276,6 +286,7 @@ private fun ScanCard(title: String, text: String) {
 @Composable
 private fun ChooseCard(
     scan: BraceletRead.Scanned,
+    completedBooths: List<Booth>,
     onAddPoints: () -> Unit,
     onCustomize: () -> Unit,
     onRescan: () -> Unit,
@@ -290,6 +301,25 @@ private fun ChooseCard(
         Text("ID ${scan.tagId}", color = MUTED, fontSize = 12.sp)
     }
     Spacer(Modifier.height(14.dp))
+
+    val visitedBits = (0..62).filter { (scan.visits and (1L shl it)) != 0L }
+    if (visitedBits.isNotEmpty()) {
+        AppCard(background = Color(0xFF0A150E), borderColor = GREEN_BORDER) {
+            Text("BOOTH STAMPS", color = GREEN, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.4.sp)
+            Spacer(Modifier.height(6.dp))
+            visitedBits.forEach { bit ->
+                val booth = Booth.entries.find { it.bit == bit }
+                val newlyDone = booth != null && booth in completedBooths
+                val suffix = when {
+                    newlyDone -> " · Completed (+${QuestPointsConfig.BOOTH_VISIT} pts)"
+                    booth != null -> " · Completed"
+                    else -> ""
+                }
+                Text("✓ ${Booth.labelFor(bit)}$suffix", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            }
+        }
+        Spacer(Modifier.height(14.dp))
+    }
 
     val hasPoints = scan.points != null
     OptionCard(
@@ -572,6 +602,13 @@ private fun SavedCard(scan: BraceletRead.Scanned, onBackToOptions: () -> Unit) {
         Spacer(Modifier.height(10.dp))
         Text("YOU'RE ALL SET", color = Color.White, fontFamily = Anton, fontSize = 34.sp, lineHeight = 40.sp)
         Spacer(Modifier.height(10.dp))
+        val tapHint = when {
+            c.socialLink.isNotBlank() -> "Lift the band and tap again to open the link. Your phone may ask for confirmation."
+            !c.medical.isEmpty -> "Lift the band and tap again to read the medical text offline. Other phones may need an NFC text reader."
+            else -> "Public details removed."
+        }
+        Text(tapHint, color = GREEN, fontSize = 14.sp)
+        Spacer(Modifier.height(12.dp))
         val m = c.medical
         listOf(
             "Allergies" to m.allergies, "Conditions" to m.conditions, "Treatment" to m.treatment,

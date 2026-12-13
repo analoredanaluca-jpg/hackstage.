@@ -15,6 +15,7 @@ object QuestPointsConfig {
     const val SQUAD_SELFIE = 200
     const val HYDRATION = 150
     const val LAST_ONE_STANDING = 300
+    const val BOOTH_VISIT = 200
 
     /** Punctele de la care e plină bara de progres. */
     const val GOAL = 15_000

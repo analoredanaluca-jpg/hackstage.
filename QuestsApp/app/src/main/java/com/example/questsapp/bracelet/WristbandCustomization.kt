@@ -8,6 +8,10 @@ import android.nfc.TagLostException
 import android.nfc.tech.Ndef
 import ro.hackstage.band.RawBand
 import ro.hackstage.band.extraOf
+import ro.hackstage.band.legacyTicket
+import ro.hackstage.band.validLegacyTicket
+import ro.hackstage.band.publishedField
+import ro.hackstage.band.publicRecord
 import ro.hackstage.band.isInstagramProfile
 import ro.hackstage.band.publicProfile
 import ro.hackstage.band.profileMessage
@@ -44,7 +48,8 @@ private const val MEDICAL_PREFIX = "MED "
 object WristbandRecords {
 
     internal fun details(raw: RawBand, records: Array<out NdefRecord>): NdefMessage? {
-        val fields = listOfNotNull(publicProfile(records)) + raw.extras.mapNotNull { it.record() }
+        val embedded = raw.extras.mapNotNull { it.record() }
+        val fields = listOfNotNull(publicProfile(records)?.takeUnless { it in embedded }) + embedded
         return fields.takeIf { it.isNotEmpty() }?.let { NdefMessage(it.toTypedArray()) }
     }
 
@@ -52,7 +57,10 @@ object WristbandRecords {
     fun readCustomization(message: NdefMessage?): WristbandCustomization {
         val records = message?.records.orEmpty()
         val social = records.firstOrNull(::isOurUri)?.toUri()?.toString().orEmpty()
-        val medicalText = records.firstNotNullOfOrNull { r -> decodeText(r)?.takeIf { it.startsWith(MEDICAL_PREFIX) } }
+        val medicalText = records.firstNotNullOfOrNull { r ->
+            decodeText(r)?.takeIf { it.startsWith(MEDICAL_PREFIX) }
+                ?: publishedField(r)?.takeIf { it.type == RawBand.MEDICAL }?.let { MEDICAL_PREFIX + it.bytes.decodeToString() }
+        }
         val fields = medicalText?.removePrefix(MEDICAL_PREFIX)?.split(';')?.mapNotNull {
             val i = it.indexOf(':')
             if (i <= 0) null else it.substring(0, i) to it.substring(i + 1)
@@ -70,13 +78,9 @@ object WristbandRecords {
     }
 
     fun merge(uid: String, existing: NdefMessage?, medical: MedicalProfile, socialUrl: String?): NdefMessage {
-        val raw = requireNotNull(readRaw(uid, existing?.records.orEmpty())) {
-            "Ask Gate to upgrade this band in Repair before editing it."
-        }
-        val fields = raw.extras.filterNot { field ->
-            val record = field.record()
-            record != null && (isOurUri(record) || isOurMedical(record))
-        }.toMutableList()
+        val records = existing?.records.orEmpty()
+        val raw = readRaw(uid, records)
+        val fields = mutableListOf<RawBand.Extra>()
         socialUrl?.takeIf { it.isNotBlank() }?.let {
             val result = ContentSanitizer.sanitizeSocialLink(it, SocialPlatform.INSTAGRAM)
             require(result is SanitizationResult.Accepted) { "Invalid social profile" }
@@ -84,7 +88,37 @@ object WristbandRecords {
             fields.add(extraOf(uri))
         }
         if (!medical.isEmpty) fields.add(RawBand.Extra(RawBand.MEDICAL, medicalPayload(medical).toByteArray()))
-        return profileMessage(raw, uid, fields = fields)
+        if (raw != null) {
+            val preserved = raw.extras.filterNot { field ->
+                val record = field.record()
+                record != null && (isOurUri(record) || isOurMedical(record))
+            }
+            return profileMessage(raw, uid, fields = preserved + fields)
+        }
+
+        // Do not mint a ticket or convert an older ticket. Preserve its bytes and all unrelated records.
+        val retained = records.filterNot {
+            it.tnf == NdefRecord.TNF_EMPTY || isOurUri(it) || isOurMedical(it) ||
+                publishedField(it)?.type == RawBand.MEDICAL
+        }
+        val tickets = retained.mapNotNull(::legacyTicket).filter {
+            '|' in it || it.startsWith("PASS-", true) || it.startsWith("BP26-", true)
+        }
+        require(tickets.size <= 1 && tickets.all { validLegacyTicket(it, uid) }) {
+            "Conflicting ticket or wristband ID. Inspect this band at Gate."
+        }
+        require(retained.none { it.tnf == NdefRecord.TNF_UNKNOWN && legacyTicket(it) == null }) {
+            "Unrecognized binary ticket. Inspect this band at Gate."
+        }
+        if (retained.isNotEmpty()) {
+            val first = retained.first()
+            require(legacyTicket(first) in tickets || BraceletParser.parsePoints(NdefMessage(first)) != null) {
+                "Unrecognized wristband format. No data was changed."
+            }
+        }
+        val output = fields.map { requireNotNull(publicRecord(it)) } + retained
+        return if (output.isEmpty()) NdefMessage(NdefRecord(NdefRecord.TNF_EMPTY, null, null, null))
+        else NdefMessage(output.toTypedArray())
     }
 
     private fun medicalPayload(m: MedicalProfile): String = listOf(
@@ -136,6 +170,32 @@ sealed interface WriteResult {
 }
 
 object WristbandWriter {
+    internal fun store(
+        uid: String,
+        medical: MedicalProfile,
+        socialUrl: String?,
+        capacity: Int,
+        read: () -> NdefMessage?,
+        write: (NdefMessage) -> Unit
+    ): WriteResult {
+        val message = WristbandRecords.merge(uid, read(), medical, socialUrl)
+        val size = message.byteArrayLength
+        if (size > capacity) return WriteResult.TooLarge(size, capacity)
+        val records = message.records
+        val first = records.first()
+        if (!socialUrl.isNullOrBlank() && first.toUri() == null) {
+            return WriteResult.Failed("Could not publish the link. Check for duplicate links.")
+        }
+        if (socialUrl.isNullOrBlank() && !medical.isEmpty && first.toMimeType() != "text/plain") {
+            return WriteResult.Failed("Could not publish the medical text.")
+        }
+        // Verify the exact bytes and the ticket/profile checksum before reporting success.
+        readRaw(uid, records)
+        write(message)
+        if (read() != message) return WriteResult.Failed("Could not verify the write. Scan again.")
+        return WriteResult.Written
+    }
+
     /**
      * Scrie personalizarea pe brățara [tag]. Recitește conținutul chiar înainte de scriere (nu din cache),
      * ca să nu pierdem date scrise între timp de Gate. Doar pe aceeași brățară care a fost scanată.
@@ -146,13 +206,12 @@ object WristbandWriter {
         return try {
             ndef.connect()
             if (!ndef.isWritable) return WriteResult.ReadOnly
-            val current = ndef.ndefMessage
-            val message = WristbandRecords.merge(expectedTagId.replace(":", ""), current, medical, socialUrl)
-            val size = message.toByteArray().size
-            if (size > ndef.maxSize) return WriteResult.TooLarge(size, ndef.maxSize)
-            ndef.writeNdefMessage(message)
-            if (ndef.ndefMessage != message) return WriteResult.Failed("Could not verify the write. Scan again.")
-            WriteResult.Written
+            store(expectedTagId.replace(":", ""), medical, socialUrl, ndef.maxSize,
+                read = {
+                    val live = ndef.ndefMessage
+                    require(live != null || ndef.cachedNdefMessage == null) { "Could not reread band. Lift and retry." }
+                    live
+                }, write = { ndef.writeNdefMessage(it) })
         } catch (e: IllegalArgumentException) {
             WriteResult.Failed(e.message ?: "Invalid RAW band")
         } catch (e: TagLostException) {

@@ -51,7 +51,10 @@ internal class TicketCache(private val file: File, private val server: String) {
                     if (candidate == key) {
                         if (input.raw != null && (input.raw.passId != id || digest != input.raw.digest)) return@use null
                         val decision = ScanStatus.entries.firstOrNull { it.name == status } ?: return@use null
-                        found = ResultCard(decision, TicketHolder(name, id, tier), bandDigest = digest)
+                        val thumb = zip.getEntry("thumb/$id")?.let { thumbEntry ->
+                            zip.getInputStream(thumbEntry).use { it.readBytes() }
+                        }?.takeIf { it.isNotEmpty() }
+                        found = ResultCard(decision, TicketHolder(name, id, tier), bandDigest = digest, thumbnail = thumb)
                         break
                     }
                 }
@@ -106,6 +109,7 @@ internal class TicketCache(private val file: File, private val server: String) {
     private fun write(revision: Long, rows: JSONArray, cursor: String?): Boolean {
         val bucketCount = 1 + rows.length() / 64
         val groups = Array(bucketCount) { HashMap<String, ResultCard>() }
+        val thumbnails = LinkedHashMap<String, ByteArray>()
         fun add(key: String, card: ResultCard) {
             val old = groups[bucket(key, bucketCount).toInt()].put(key, card)
             if (old != null && old != card) throw JSONException("Ambiguous ticket key")
@@ -113,6 +117,9 @@ internal class TicketCache(private val file: File, private val server: String) {
         for (i in 0 until rows.length()) {
             val row = rows.getJSONObject(i)
             val holder = row.toHolder()
+            row.optionalKey("thumbnail")?.let(::decodeBase64)?.takeIf { it.isNotEmpty() }?.let {
+                thumbnails[holder.passId] = it
+            }
             val status = row.getString("status")
             val age = row.getString("age_band")
             val uid = row.optionalKey("wristband_uid")
@@ -149,6 +156,11 @@ internal class TicketCache(private val file: File, private val server: String) {
                     zip.closeEntry()
                     zip.putNextEntry(ZipEntry("rows"))
                     zip.write(rows.toString().toByteArray())
+                    zip.closeEntry()
+                }
+                for ((passId, bytes) in thumbnails) {
+                    zip.putNextEntry(ZipEntry("thumb/$passId"))
+                    zip.write(bytes)
                     zip.closeEntry()
                 }
                 groups.forEachIndexed { index, entries ->
@@ -203,4 +215,39 @@ internal fun JSONObject.toHolder(): TicketHolder {
         return getString(key)
     }
     return TicketHolder(required("full_name"), required("pass_id"), required("tier"))
+}
+
+private val base64Values = IntArray(128) { -1 }.apply {
+    for (i in 0..25) this['A'.code + i] = i
+    for (i in 0..25) this['a'.code + i] = 26 + i
+    for (i in 0..9) this['0'.code + i] = 52 + i
+    this['+'.code] = 62
+    this['/'.code] = 63
+}
+
+private fun decodeBase64(input: String): ByteArray? {
+    val clean = input.filterNot(Char::isWhitespace)
+    if (clean.isEmpty() || clean.length % 4 != 0) return null
+    val padding = when {
+        clean.endsWith("==") -> 2
+        clean.endsWith("=") -> 1
+        else -> 0
+    }
+    val out = ByteArray((clean.length / 4) * 3 - padding)
+    var outIndex = 0
+    for (i in clean.indices step 4) {
+        val c0 = clean[i].code.takeIf { it < 128 }?.let { base64Values[it] } ?: return null
+        val c1 = clean[i + 1].code.takeIf { it < 128 }?.let { base64Values[it] } ?: return null
+        if (c0 < 0 || c1 < 0) return null
+        val c2Char = clean[i + 2]
+        val c3Char = clean[i + 3]
+        val c2 = if (c2Char == '=') 0 else c2Char.code.takeIf { it < 128 }?.let { base64Values[it] } ?: return null
+        val c3 = if (c3Char == '=') 0 else c3Char.code.takeIf { it < 128 }?.let { base64Values[it] } ?: return null
+        if ((c2Char != '=' && c2 < 0) || (c3Char != '=' && c3 < 0)) return null
+        val bits = (c0 shl 18) or (c1 shl 12) or (c2 shl 6) or c3
+        out[outIndex++] = (bits shr 16).toByte()
+        if (c2Char != '=') out[outIndex++] = (bits shr 8).toByte()
+        if (c3Char != '=') out[outIndex++] = bits.toByte()
+    }
+    return out
 }

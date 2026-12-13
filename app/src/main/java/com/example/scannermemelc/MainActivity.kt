@@ -2,6 +2,7 @@
 
 import android.content.Context
 import android.content.Intent
+import android.graphics.BitmapFactory
 import android.media.AudioManager
 import android.media.ToneGenerator
 import android.net.ConnectivityManager
@@ -53,6 +54,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import ro.hackstage.band.Booth
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.key
 import androidx.compose.runtime.getValue
@@ -320,7 +324,9 @@ class MainActivity : ComponentActivity() {
     private var brandOpen by mutableStateOf(false)
     private var brandBit by mutableStateOf<Int?>(null)
     private var brandResult by mutableStateOf("")
+    private var brandTimedOut by mutableStateOf(false)
     private var writing by mutableStateOf(false)
+    private var scannedVisits by mutableStateOf<Long?>(null)
 
     private var reader: NfcAdapter.ReaderCallback? = null
 
@@ -365,6 +371,7 @@ class MainActivity : ComponentActivity() {
         counts = null
         confirmed = null
         counting = false
+        scannedVisits = null
         status.value = idleStatus
     }
 
@@ -377,17 +384,29 @@ class MainActivity : ComponentActivity() {
             val match = source.scan(input) { waitMs ->
                 withTimeoutOrNull(waitMs) { retryScan.receive() }
             }
+            val cachedPhoto = match.thumbnail?.let { bytes ->
+                withContext(Dispatchers.Default) { BitmapFactory.decodeByteArray(bytes, 0, bytes.size) }
+            }
             ticket.value = match.holder
+            scannedVisits = if (match.holder != null) input.raw?.visits else null
             faceCheck = input.faceCheck(source.server, match)?.takeIf { ArcFace.available(applicationContext) }
             status.value = match.status
             counts = match
+            if (cachedPhoto != null) {
+                photo = BitmapPainter(cachedPhoto.asImageBitmap())
+                photoStatus = ""
+            }
             timer.postDelayed(clearTicket, 30_000L)
             val holder = match.holder ?: return@launch
-            if (online == false) return@launch
+            if (online == false) {
+                if (cachedPhoto == null) photoStatus = "Fără fotografie"
+                return@launch
+            }
             if (match.scanIn == null && match.status == ScanStatus.Active) launch {
                 val snapshot = withContext(Dispatchers.IO) { source.countsFor(holder.passId) }
                 if (confirmed == null && snapshot != null) counts = snapshot
             }
+            if (cachedPhoto != null) return@launch
             photoStatus = getString(R.string.loading_photo)
             val photos = loadPhotos(applicationContext, source.server, holder.passId, client = routes.client)
             photo = photos.ticket?.let { BitmapPainter(it.asImageBitmap()) }
@@ -422,8 +441,8 @@ class MainActivity : ComponentActivity() {
     private val pauseAfterWait = Runnable {
         pauseScanning()
         if (brandOpen) {
-            brandBit = null
-            brandResult = "Timed out. Enable writing to try again."
+            brandTimedOut = true
+            brandResult = "Timed out. Tap Resume to continue."
         } else status.value = ScanStatus.Paused
     }
 
@@ -473,6 +492,7 @@ class MainActivity : ComponentActivity() {
             return
         }
         quiet.leave()
+        brandTimedOut = false
         if (bit == null) status.value = ScanStatus.Waiting
         val callback = object : NfcAdapter.ReaderCallback {
             override fun onTagDiscovered(tag: Tag) {
@@ -494,9 +514,13 @@ class MainActivity : ComponentActivity() {
                                     }
                                 }
                                 if (reader === owner) {
-                                    brandResult = result
-                                    brandBit = null
+                                    brandResult = Booth.labelFor(bit) + " · " + result
+                                    vibrateOnScan()
                                     pauseScanning()
+                                    delay(1_200L)
+                                    if (brandOpen && brandBit == bit && !writing) {
+                                        armReader(bit)
+                                    }
                                 }
                             } finally {
                                 writing = false
@@ -601,30 +625,64 @@ class MainActivity : ComponentActivity() {
                 }
                 if (brandOpen) {
                     var input by remember { mutableStateOf("") }
-                    val bit = input.toIntOrNull()?.takeIf { it in 0..62 }
-                    val close = { if (!writing) { pauseScanning(); brandOpen = false; brandBit = null } }
+                    var advanced by remember { mutableStateOf(false) }
+                    val close = { if (!writing) { pauseScanning(); brandOpen = false; brandBit = null; brandTimedOut = false } }
+                    fun selectBooth(bit: Int) {
+                        if (writing || brandBit != null) return
+                        brandBit = bit
+                        brandTimedOut = false
+                        brandResult = "Tap a wristband to validate and stamp this booth."
+                        armReader(bit)
+                    }
                     androidx.compose.material3.AlertDialog(
                         onDismissRequest = close,
-                        title = { Text(brandBit?.let { "Writing brand #$it" } ?: stringResource(R.string.brand_scans)) },
+                        title = { Text(brandBit?.let(Booth::labelFor) ?: "Booth stamps") },
                         text = {
-                            if (brandBit == null) {
-                                Column {
-                                    if (brandResult.isNotBlank()) Text(brandResult, modifier = Modifier.padding(bottom = 12.dp))
-                                    androidx.compose.material3.OutlinedTextField(
-                                        value = input,
-                                        onValueChange = { input = it.filter(Char::isDigit).take(2) },
-                                        label = { Text("Sponsor bit (0–62)") }
-                                    )
+                            Column(Modifier.verticalScroll(rememberScrollState()),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                if (brandResult.isNotBlank()) Text(brandResult)
+                                if (brandBit == null) {
+                                    Text("Select a booth, then tap guests’ bands to stamp them.")
+                                    Booth.entries.forEach { booth ->
+                                        Button(onClick = { selectBooth(booth.bit) }, modifier = Modifier.fillMaxWidth()) {
+                                            Text(booth.label)
+                                        }
+                                    }
+                                    androidx.compose.material3.TextButton(onClick = { advanced = !advanced }) {
+                                        Text(if (advanced) "Hide manual entry" else "Other sponsor bit")
+                                    }
+                                    if (advanced) {
+                                        androidx.compose.material3.OutlinedTextField(
+                                            value = input,
+                                            onValueChange = { input = it.filter(Char::isDigit).take(2) },
+                                            label = { Text("Sponsor bit (0–62)") }
+                                        )
+                                        val custom = input.toIntOrNull()?.takeIf { it in 0..62 }
+                                        Button(enabled = custom != null, onClick = { custom?.let(::selectBooth) }) {
+                                            Text(custom?.let(Booth::labelFor) ?: "Enable writing")
+                                        }
+                                    }
+                                } else {
+                                    if (brandTimedOut) {
+                                        Button(
+                                            enabled = !writing,
+                                            onClick = { brandBit?.let { armReader(it); brandResult = "Tap a wristband to validate and stamp this booth." } },
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Text("Resume scanning")
+                                        }
+                                    }
+                                    OutlinedButton(
+                                        enabled = !writing,
+                                        onClick = { pauseScanning(); brandBit = null; brandTimedOut = false; brandResult = "" },
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text("Change booth")
+                                    }
                                 }
-                            } else Text("$brandResult\nTap a band to add this visit.")
+                            }
                         },
-                        confirmButton = {
-                            if (brandBit == null) Button(enabled = bit != null, onClick = {
-                                brandBit = bit
-                                brandResult = "Ready"
-                                armReader(bit)
-                            }) { Text("Enable writing") }
-                        },
+                        confirmButton = {},
                         dismissButton = { Button(enabled = !writing, onClick = close) { Text("Close") } }
                     )
                 }
@@ -641,8 +699,9 @@ class MainActivity : ComponentActivity() {
                     },
                     faceVerified = faceVerified,
                     faceScore = faceScore,
-                    onBrand = { resetTicket(); brandResult = ""; brandOpen = true },
+                    onBrand = { resetTicket(); brandResult = ""; brandTimedOut = false; brandOpen = true },
                     holder = ticket.value,
+                    visits = scannedVisits,
                     photo = photo,
                     photoStatus = photoStatus,
                     scanIn = counts?.scanIn,
@@ -712,6 +771,7 @@ fun TicketScreen(
     onQuery: (String) -> Unit = {},
     photo: Painter? = null,
     onBrand: () -> Unit = {},
+    visits: Long? = null,
     photoStatus: String = "",
     scanIn: Int? = null,
     scanOut: Int? = null,
@@ -856,6 +916,15 @@ fun TicketScreen(
                                 Text(holder.passId + " · " + holder.ticketType, style = MaterialTheme.typography.bodyMedium)
                                 if (active) Text(stringResource(R.string.counts_today, scanIn?.toString() ?: "—", scanOut?.toString() ?: "—"),
                                     style = MaterialTheme.typography.labelMedium)
+                                if (visits != null && !short) {
+                                    val stamped = formatBooths(visits)
+                                    Text(
+                                        if (stamped.isNotEmpty()) "Booths: $stamped" else "Booths: none",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = if (stamped.isNotEmpty()) ScanGreen else colors.onSurfaceVariant,
+                                        maxLines = 2
+                                    )
+                                }
                                 if (!compact && photoStatus.isNotEmpty()) Text(photoStatus,
                                     style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
                             }

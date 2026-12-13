@@ -84,14 +84,17 @@ def gateway(network):
                 raise HTTPException(413)
             body.extend(part)
         headers = {"Content-Type": request.headers.get("content-type", "application/json")}
+        photos = path == "/api/tickets" and request.query_params.get("photos") == "1"
+        if photos and request.url.scheme != "https":
+            raise HTTPException(403)
         if path == "/api/tickets" and "since" in request.query_params:
             cursor = request.query_params["since"]
             if not re.fullmatch(r"0|[a-f0-9]{32}-[0-9]{1,19}", cursor):
                 raise HTTPException(400, "Invalid sync cursor")
-            path += "?since=" + cursor
+            path += "?since=" + cursor + ("&photos=1" if photos else "")
         transport = None
         target = UPSTREAM
-        if photo:
+        if photo or photos:
             # Keep the actual TLS scheme and expose only the gate's thumbnail handlers.
             transport = httpx.ASGITransport(app=photo_app)
             target = request.url.scheme + "://gate"

@@ -295,6 +295,34 @@ class TicketCacheTest {
         assertEquals(ScanStatus.Denied, api.lookup(Lookup(uid="a1")).status)
         assertTrue(calls.all { it == "/api/tickets" })
     }
+
+    @Test fun syncStoresAndUpdatesThumbnailsForInstantOfflineLookup() {
+        val sampleBytes = byteArrayOf(1, 2, 3, 4, 5, 6)
+        val sampleB64 = java.util.Base64.getEncoder().encodeToString(sampleBytes)
+        val epoch = "b".repeat(32)
+        val withThumb = ticket.dropLast(1) + ""","thumbnail":"$sampleB64"}"""
+        rows = """{"full":true,"cursor":"$epoch-1","tickets":[$withThumb],"deleted":[]}"""
+        assertTrue(api.sync())
+        server.stop(0)
+
+        val hit = api.lookup(Lookup("PASS-1"))
+        assertEquals(ScanStatus.Success, hit.status)
+        assertArrayEquals(sampleBytes, hit.thumbnail)
+        assertArrayEquals(sampleBytes, api.lookup(Lookup("GA-1")).thumbnail)
+    }
+
+    @Test fun deltaSyncClearsRemovedThumbnail() {
+        val sampleB64 = java.util.Base64.getEncoder().encodeToString(byteArrayOf(9, 8, 7))
+        val epoch = "c".repeat(32)
+        val withThumb = ticket.dropLast(1) + ""","thumbnail":"$sampleB64"}"""
+        rows = """{"full":true,"cursor":"$epoch-1","tickets":[$withThumb],"deleted":[]}"""
+        assertTrue(api.sync())
+        assertNotNull(api.lookup(Lookup("PASS-1")).thumbnail)
+
+        rows = """{"full":false,"cursor":"$epoch-2","tickets":[$ticket],"deleted":[]}"""
+        assertTrue(api.sync())
+        assertNull(api.lookup(Lookup("PASS-1")).thumbnail)
+    }
 }
 
 

@@ -237,6 +237,26 @@ class ManagementTest(unittest.TestCase):
             self.assertEqual(self.client.get("/admin/tickets/PASS-0001/thumbnail?preview=true").content,
                              gate.get(path).content)
 
+    def test_thumbnail_sync(self):
+        self.assertEqual(self.client.get("/api/tickets", params={"since": "0", "photos": "1"}).status_code, 403)
+        buf = BytesIO()
+        Image.new("RGB", (320, 240), "green").save(buf, "JPEG")
+        with TestClient(self.api.app, base_url="https://testserver") as gate:
+            initial = gate.get("/api/tickets", params={"since": "0", "photos": "1"}).json()
+            self.assertTrue(all("thumbnail" not in t for t in initial["tickets"]))
+            self.assertEqual(gate.put("/api/tickets/PASS-0001/photo", content=buf.getvalue()).status_code, 200)
+            delta = gate.get("/api/tickets", params={"since": initial["cursor"], "photos": "1"}).json()
+            self.assertFalse(delta["full"])
+            self.assertEqual([t["pass_id"] for t in delta["tickets"]], ["PASS-0001"])
+            raw_jpeg = base64.b64decode(delta["tickets"][0]["thumbnail"])
+            with Image.open(BytesIO(raw_jpeg)) as thumb:
+                self.assertEqual(thumb.format, "JPEG")
+                self.assertLessEqual(max(thumb.size), 160)
+            self.assertEqual(self.client.delete("/admin/tickets/PASS-0001/thumbnail").status_code, 200)
+            cleared = gate.get("/api/tickets", params={"since": delta["cursor"], "photos": "1"}).json()
+            self.assertEqual([t["pass_id"] for t in cleared["tickets"]], ["PASS-0001"])
+            self.assertNotIn("thumbnail", cleared["tickets"][0])
+
     def test_existing_database_migration(self):
         with closing(sqlite3.connect(self.path)) as conn:
             conn.execute("ALTER TABLE tickets DROP COLUMN sponsor_bitmap")

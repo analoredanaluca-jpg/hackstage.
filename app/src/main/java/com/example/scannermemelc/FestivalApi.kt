@@ -4,6 +4,9 @@ import android.nfc.NdefRecord
 import android.nfc.Tag
 import ro.hackstage.band.RawBand
 import ro.hackstage.band.readRaw
+import ro.hackstage.band.legacyPrefix
+import ro.hackstage.band.legacyTicket
+import ro.hackstage.band.validLegacyTicket
 import android.nfc.tech.Ndef
 import com.example.memelcscanare.gateJson
 import com.example.memelcscanare.gateClient
@@ -52,8 +55,30 @@ internal data class ResultCard(
     val scanIn: Int? = null,
     val scanOut: Int? = null,
     val queued: Boolean = false,
-    val bandDigest: String? = null
-)
+    val bandDigest: String? = null,
+    val thumbnail: ByteArray? = null
+) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is ResultCard) return false
+        return status == other.status && holder == other.holder &&
+            scansToday == other.scansToday && scanIn == other.scanIn &&
+            scanOut == other.scanOut && queued == other.queued &&
+            bandDigest == other.bandDigest && thumbnail.contentEquals(other.thumbnail)
+    }
+
+    override fun hashCode(): Int {
+        var result = status.hashCode()
+        result = 31 * result + (holder?.hashCode() ?: 0)
+        result = 31 * result + (scansToday ?: 0)
+        result = 31 * result + (scanIn ?: 0)
+        result = 31 * result + (scanOut ?: 0)
+        result = 31 * result + queued.hashCode()
+        result = 31 * result + (bandDigest?.hashCode() ?: 0)
+        result = 31 * result + (thumbnail?.contentHashCode() ?: 0)
+        return result
+    }
+}
 
 internal fun readTag(tag: Tag): Lookup {
     val uid = tag.id?.joinToString("") { "%02X".format(it) }?.ifEmpty { null }
@@ -66,6 +91,12 @@ internal fun bandLookup(uid: String?, records: Array<out NdefRecord>): Lookup {
         readRaw(uid.orEmpty(), records)?.let { return Lookup(uid = uid, raw = it) }
     } catch (_: Exception) {
         return Lookup(damaged = true)
+    }
+    val prefix = legacyPrefix(records)
+    if (prefix > 0) {
+        val payload = records.getOrNull(prefix)?.let(::legacyTicket)
+        if (payload == null || !validLegacyTicket(payload, uid.orEmpty())) return Lookup(damaged = true)
+        return bandLookup(uid, records.copyOfRange(prefix, records.size))
     }
     // Never fall back to UID-only admission for a stripped or damaged profile band.
     if (records.firstOrNull()?.let { it.tnf == NdefRecord.TNF_WELL_KNOWN &&
@@ -125,8 +156,18 @@ internal class FestivalApi(
 
     @Synchronized
     fun sync(): Boolean = try {
+        val withPhotos = server.startsWith("https://", ignoreCase = true)
         requireNotNull(cache).refresh { cursor ->
-            request("/api/tickets?since=$cursor") ?: throw ServerError()
+            val path = if (withPhotos) "/api/tickets?since=$cursor&photos=1" else "/api/tickets?since=$cursor"
+            try {
+                request(path) ?: throw ServerError()
+            } catch (e: ServerError) {
+                if (withPhotos && e.code in listOf(400, 403)) {
+                    request("/api/tickets?since=$cursor") ?: throw ServerError()
+                } else {
+                    throw e
+                }
+            }
         }
     } catch (_: IOException) {
         false

@@ -86,6 +86,18 @@ class BandRepairTest {
         assertNull(planRepair(binding, old, 40, true).plan)
     }
 
+    @Test fun readAndUpgradeCustomizedLegacyBand() {
+        val uri = NdefRecord.createUri("https://www.instagram.com/demo")
+        val tag = NdefMessage(uri, text(legacy), brand)
+        val lookup = com.example.scannermemelc.bandLookup(binding.uid, tag.records)
+        assertFalse(lookup.damaged)
+        assertEquals(binding.uid, lookup.uid)
+        assertTrue(com.example.scannermemelc.bandLookup("0402", tag.records).damaged)
+        val updated = planRepair(binding, tag, 492, true).plan!!.replacement
+        assertEquals(uri, updated.records.first())
+        assertEquals(5L, readRaw(binding.uid, updated.records)!!.visits)
+    }
+
     @Test fun preservePublishedMedicalProfileThroughRepair() {
         val uid = binding.uid
         val raw = binding.raw()

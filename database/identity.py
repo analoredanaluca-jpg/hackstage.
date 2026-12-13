@@ -44,3 +44,13 @@ def preview_png(data: bytes) -> bytes:
     with Image.open(BytesIO(data), formats=["JXL"]) as image:
         image.save(output, "PNG")
     return output.getvalue()
+
+
+def sync_thumbnail(data: bytes) -> bytes:
+    """Encode a compact JPEG thumbnail suitable for batch scanner cache sync."""
+    output = BytesIO()
+    with Image.open(BytesIO(data), formats=["JXL"]) as image:
+        image = image.convert("RGB")
+        image.thumbnail((160, 160), Image.Resampling.LANCZOS)
+        image.save(output, "JPEG", quality=75, optimize=True)
+    return output.getvalue()

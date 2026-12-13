@@ -1,5 +1,6 @@
 package com.example.questsapp.data
 
+import ro.hackstage.band.Booth
 import java.time.LocalDate
 import java.time.LocalTime
 
@@ -152,6 +153,19 @@ val initialQuests = listOf(
         photosNeeded = 1, photoHint = "Group or session photo",
         windowStart = LocalTime.of(3, 0), windowEnd = LocalTime.of(5, 30),
     ),
-)
+) + Booth.entries.map { booth ->
+    Quest(
+        id = booth.questId,
+        title = booth.label,
+        description = "Visit ${booth.label}, complete the booth challenge, and tap your wristband at the booth scanner. Then scan your wristband in My Wristband to complete this quest.",
+        location = booth.label,
+        start = "00:00",
+        end = "23:59",
+        points = QuestPointsConfig.BOOTH_VISIT,
+        route = "bracelet",
+        repeat = Repeat.ONCE,
+        frequencyLabel = "Booth stamp · One time only",
+    )
+}
 
 // The rewards catalog is in rewards/data/RewardsCatalog.kt (prices in RewardPricesConfig).

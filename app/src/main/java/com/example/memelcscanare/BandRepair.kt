@@ -17,6 +17,10 @@ import ro.hackstage.band.rawRecord
 import ro.hackstage.band.rewriteMessage
 import ro.hackstage.band.hasPublicMarker
 import ro.hackstage.band.readRaw
+import ro.hackstage.band.legacyPrefix
+import ro.hackstage.band.legacyTicket
+import ro.hackstage.band.publishedField
+import ro.hackstage.band.profileMessage
 import org.json.JSONObject
 import java.io.IOException
 
@@ -110,7 +114,7 @@ internal fun localBandStatus(uid: String, message: NdefMessage?): String {
             " · ${raw.extras.size} extra fields" +
             (if (publicProfile(records) != null) " · Instagram tap link" else "")
     }
-    val first = records.firstOrNull()
+    val first = records.getOrNull(legacyPrefix(records))
     val ticket = when {
         first == null || isBrandRecord(first) || isFaceRecord(first) -> ""
         else -> ticketText(first)
@@ -158,9 +162,13 @@ internal fun planRepair(binding: RepairBinding, message: NdefMessage?, capacity:
         removing = old.face != null && target.face == null
         action = if (current == null) "Rebuild damaged RAW ticket" else "Refresh RAW ticket"
     } else {
-        val first = records.firstOrNull()
+        val prefix = legacyPrefix(records)
+        val first = records.getOrNull(prefix)
+        if (prefix > 0 && first?.let(::legacyTicket) == null) {
+            return BandReport("Public profile without a ticket. No changes made.")
+        }
         val missing = first == null || isBrandRecord(first) || isFaceRecord(first)
-        val old = if (missing) "" else ticketText(requireNotNull(first))
+        val old = if (missing) "" else ticketText(requireNotNull(first)) ?: legacyTicket(first)
             ?: return BandReport("Unknown first record. No changes made.")
         val fields = old.split('|')
         if (old.isNotBlank() && !fields.first().equals(binding.passId, true)) {
@@ -169,7 +177,7 @@ internal fun planRepair(binding: RepairBinding, message: NdefMessage?, capacity:
         if (fields.size >= 4 && fields[3].isNotBlank() && !fields[3].equals(binding.uid, true)) {
             return BandReport("The stored UID belongs to another card. Check the binding at the desk.")
         }
-        val tail = records.drop(if (missing) 0 else 1)
+        val tail = records.drop(prefix + if (missing) 0 else 1)
         for (brand in tail.filter(::isBrandRecord)) {
             val bytes = brand.payload
             if (bytes.size != 8 || bytes[0] < 0) return BandReport("Damaged sponsor data. No changes made.")
@@ -179,14 +187,16 @@ internal fun planRepair(binding: RepairBinding, message: NdefMessage?, capacity:
         if (other.any { ticketText(it)?.count { c -> c == '|' }?.let { n -> n >= 3 } == true }) {
             return BandReport("Multiple ticket records. Review the band at the desk.")
         }
-        extras = other.map(::extraOf)
+        extras = other.map(::extraOf) + records.take(prefix).map { requireNotNull(publishedField(it)) }
         action = when {
             capacity == null -> "Format and restore RAW ticket"
             old.isBlank() -> "Restore missing ticket as RAW v2"
             else -> "Convert legacy ticket to RAW v2"
         }
     }
-    val updated = rewriteMessage(records, target, binding.uid, visits, extras)
+    val updated = if (records.none(::isRaw) && legacyPrefix(records) > 0) {
+        profileMessage(target, binding.uid, visits, extras)
+    } else rewriteMessage(records, target, binding.uid, visits, extras)
     val used = updated.byteArrayLength
     val face = if (target.face != null) "Restore encrypted face" else "No server face enrollment"
     if (updated == message) {

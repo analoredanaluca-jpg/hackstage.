@@ -22,7 +22,12 @@ const val POINTS_MIME_TYPE = "application/vnd.questsapp.points"
 
 sealed interface BraceletRead {
     /** Brățara a fost citită. [points] e null dacă pe ea nu sunt puncte (se poate totuși personaliza). */
-    data class Scanned(val tagId: String, val points: Int?, val customization: WristbandCustomization) : BraceletRead
+    data class Scanned(
+        val tagId: String,
+        val points: Int?,
+        val customization: WristbandCustomization,
+        val visits: Long = 0L,
+    ) : BraceletRead
     data class Error(val message: String) : BraceletRead
 }
 
@@ -96,7 +101,12 @@ fun readWristband(tag: Tag): BraceletRead {
         val message = ndef.ndefMessage ?: ndef.cachedNdefMessage
         val raw = readRaw(tagId.replace(":", ""), message?.records.orEmpty())
         val details = if (raw == null) message else WristbandRecords.details(raw, message?.records.orEmpty())
-        BraceletRead.Scanned(tagId, BraceletParser.parsePoints(details), WristbandRecords.readCustomization(details))
+        BraceletRead.Scanned(
+            tagId,
+            BraceletParser.parsePoints(details),
+            WristbandRecords.readCustomization(details),
+            raw?.visits ?: 0L,
+        )
     } catch (_: IllegalArgumentException) {
         BraceletRead.Error("Damaged or mismatched RAW band. Ask Gate to inspect it.")
     } catch (e: TagLostException) {

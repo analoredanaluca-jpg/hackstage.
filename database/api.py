@@ -1,4 +1,5 @@
 from contextlib import closing
+import base64
 import json
 import time
 import uuid
@@ -11,6 +12,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from typing import Literal
 import face
+import identity
 import raw_band
 
 from admin import router
@@ -111,7 +113,7 @@ def version_info():
 SYNC_EPOCH = uuid.uuid4().hex
 
 
-def scanner_changes(since: str):
+def scanner_changes(since: str, include_photos: bool = False):
     epoch, _, value = since.partition("-")
     with closing(get_connection()) as conn:
         conn.execute("BEGIN")
@@ -119,21 +121,23 @@ def scanner_changes(since: str):
         cursor = f"{SYNC_EPOCH}-{latest}"
         start = int(value) if epoch == SYNC_EPOCH and value.isascii() and value.isdigit() and len(value) <= 19 else -1
         full = not 0 <= start <= latest
-        fields = """
+        photo_col = ", i.thumbnail_jxl AS _thumbnail_jxl" if include_photos else ""
+        photo_join = "LEFT JOIN ticket_identity i ON i.pass_id=t.pass_id" if include_photos else ""
+        fields = f"""
             t.pass_id, t.ticket_code, t.cei_ref, t.full_name, t.tier, t.status, t.age_band,
             t.guardian_verified, w.wristband_uid, w.state AS band_state,
             (SELECT sealed FROM band_faces f WHERE f.pass_id=t.pass_id
-             AND f.wristband_uid=w.wristband_uid) AS _sealed
+             AND f.wristband_uid=w.wristband_uid) AS _sealed{photo_col}
         """
         if full:
             rows = conn.execute(f"""
-                SELECT {fields} FROM tickets t LEFT JOIN wristbands w USING(pass_id)
+                SELECT {fields} FROM tickets t LEFT JOIN wristbands w USING(pass_id) {photo_join}
             """)
         else:
             rows = conn.execute(f"""
                 SELECT c.pass_id AS changed_id, {fields}
                 FROM scanner_changes c LEFT JOIN tickets t ON t.pass_id=c.pass_id
-                LEFT JOIN wristbands w ON w.pass_id=t.pass_id WHERE c.revision>?
+                LEFT JOIN wristbands w ON w.pass_id=t.pass_id {photo_join} WHERE c.revision>?
             """, (start,))
         tickets, deleted = [], []
         key = raw_band.signing_key(conn)
@@ -143,14 +147,20 @@ def scanner_changes(since: str):
             else:
                 ticket = raw_band.profile(key, row)
                 ticket.pop("changed_id", None)
+                if include_photos:
+                    thumb = ticket.pop("_thumbnail_jxl", None)
+                    if thumb is not None:
+                        ticket["thumbnail"] = base64.b64encode(identity.sync_thumbnail(thumb)).decode("ascii")
                 tickets.append(ticket)
         return {"cursor": cursor, "full": full, "tickets": tickets, "deleted": deleted}
 
 
 @app.get("/api/tickets")
-def list_tickets(since: str | None = None):
+def list_tickets(request: Request, since: str | None = None, photos: bool = False):
+    if photos and request.url.scheme != "https":
+        raise HTTPException(403, "Use HTTPS for photos")
     if since is not None:
-        return scanner_changes(since)
+        return scanner_changes(since, include_photos=photos)
     conn = get_connection()
     rows = conn.execute(
         """

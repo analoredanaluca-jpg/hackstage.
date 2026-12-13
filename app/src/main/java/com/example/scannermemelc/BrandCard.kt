@@ -3,6 +3,7 @@ package com.example.scannermemelc
 import android.nfc.NdefRecord
 import android.nfc.Tag
 import android.nfc.tech.Ndef
+import ro.hackstage.band.Booth
 import ro.hackstage.band.rewriteMessage
 import ro.hackstage.band.readRaw
 
@@ -12,6 +13,14 @@ internal fun addVisit(mask: Long, bit: Int): Long {
     require(mask >= 0 && bit in 0..62)
     return mask or (1L shl bit)
 }
+
+internal fun visitedBits(mask: Long): List<Int> {
+    if (mask <= 0L) return emptyList()
+    return (0..62).filter { (mask and (1L shl it)) != 0L }
+}
+
+internal fun formatBooths(mask: Long): String =
+    visitedBits(mask).joinToString(", ") { Booth.labelFor(it) }
 
 internal fun isBrandRecord(record: NdefRecord) = record.toMimeType() == MIME
 

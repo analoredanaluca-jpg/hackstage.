@@ -1,0 +1,4 @@
+<resources>
+    <bool name="medical_tap_legacy">false</bool>
+    <bool name="medical_tap_modern">true</bool>
+</resources>

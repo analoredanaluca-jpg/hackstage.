@@ -27,7 +27,11 @@ Deploy the updated API and HTTPS gateway before issuing or repairing bands. Buil
 
 Update **both** Gate and QuestsApp before rewriting profiles. Older readers reject the new multi-record layout. A plain ticket has no public destination. In QuestsApp, write the social link or emergency fields to the wristband. For a previously customized RAW band, re-save its profile in QuestsApp to publish it. Check free space first. Large profiles may require a larger tag.
 
-With both apps closed, tap a phone to the band. The saved HTTPS link takes priority. With medical info only, the first record is readable offline as NFC text. Phones without a text handler may require an NFC reader app. Anyone nearby can read public fields. Medical details are never added to the URL.
+QuestsApp can customize a formatted empty NDEF band, a points band, an older PASS or BP26 ticket, a signed legacy ticket matching its physical UID, or a RAW v2 band. Customization does not issue a ticket. Damaged RAW data, conflicting tickets, unrecognized formats and mismatched UIDs stop the write. Only use **Repair wristband** for a ticket already bound to that band.
+
+In QuestsApp, open **Your wristband**, scan the band and choose **Customize**. Add emergency fields or a supported social profile. Tap **Save to wristband**, lift the band and hold the same band to the phone until the saved screen appears. The app verifies the write and releases NFC reader mode on that screen.
+
+Lift the band and tap again against an unlocked NFC phone. A saved HTTPS link takes priority. The phone may ask before opening it. Clear the social field and save again to show medical text first. On Android with QuestsApp installed and launched at least once, choose QuestsApp if prompted to open NFC text. The offline viewer displays medical-first Hackstage bands only. Other phones may need an NFC text reader. Anyone nearby can read public fields. Medical details are never added to the URL.
 
 ## Issue a wristband
 

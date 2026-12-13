@@ -16,6 +16,35 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.QuestsApp">
         <activity
+            android:name=".bracelet.MedicalTapActivity"
+            android:exported="false"
+            android:noHistory="true"
+            android:excludeFromRecents="true"
+            android:taskAffinity="" />
+        <activity-alias
+            android:name=".bracelet.MedicalTapLegacy"
+            android:targetActivity=".bracelet.MedicalTapActivity"
+            android:enabled="@bool/medical_tap_legacy"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.nfc.action.NDEF_DISCOVERED" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".bracelet.MedicalTapModern"
+            android:targetActivity=".bracelet.MedicalTapActivity"
+            android:enabled="@bool/medical_tap_modern"
+            android:permission="android.permission.DISPATCH_NFC_MESSAGE"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.nfc.action.NDEF_DISCOVERED" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+        </activity-alias>
+        <activity
             android:name=".MainActivity"
             android:exported="true"
             android:label="@string/app_name"

@@ -57,7 +57,7 @@ private fun publicChecksum(records: List<NdefRecord>): ByteArray {
     return java.nio.ByteBuffer.allocate(4).putInt(crc.value.toInt()).array()
 }
 
-private fun publicRecord(field: RawBand.Extra): NdefRecord? {
+internal fun publicRecord(field: RawBand.Extra): NdefRecord? {
     if (field.type == RawBand.URI) {
         return field.record()?.takeIf {
             val uri = it.toUri()
@@ -105,6 +105,39 @@ private fun publicField(record: NdefRecord): RawBand.Extra {
         key + ":" + line.substringAfter(": ")
     }
     return RawBand.Extra(RawBand.MEDICAL, fields.toByteArray())
+}
+
+// Recognize only the canonical public fields that the writer can reproduce.
+internal fun publishedField(record: NdefRecord): RawBand.Extra? = runCatching {
+    publicField(record).takeIf { publicRecord(it) == record }
+}.getOrNull()
+
+internal fun legacyPrefix(records: Array<out NdefRecord>): Int {
+    val first = records.firstOrNull()?.let(::publishedField) ?: return 0
+    return if (first.type == RawBand.URI && records.getOrNull(1)?.let(::publishedField)?.type == RawBand.MEDICAL) 2 else 1
+}
+
+internal fun legacyTicket(record: NdefRecord): String? {
+    val data = record.payload
+    val value = when {
+        record.tnf == NdefRecord.TNF_WELL_KNOWN && record.type.contentEquals(NdefRecord.RTD_TEXT) -> {
+            if (data.isEmpty()) return null
+            val offset = 1 + (data[0].toInt() and 63)
+            if (offset >= data.size) return null
+            String(data, offset, data.size - offset, if (data[0] < 0) Charsets.UTF_16 else Charsets.UTF_8)
+        }
+        record.tnf == NdefRecord.TNF_MIME_MEDIA && record.toMimeType() == "text/plain" -> data.decodeToString()
+        record.tnf == NdefRecord.TNF_UNKNOWN && data.all { it.toInt() in 32..126 } -> data.decodeToString()
+        else -> return null
+    }.trim()
+    return value.takeIf { it.matches(Regex("[A-Za-z0-9._-]{1,128}([|].*)?")) }
+}
+
+internal fun validLegacyTicket(text: String, uid: String): Boolean {
+    val fields = text.split('|')
+    if (fields.size == 1) return text.startsWith("PASS-", true) || text.startsWith("BP26-", true)
+    return fields.size == 5 && fields[1] in listOf("A", "M") && fields[2].isNotBlank() &&
+        uid.isNotBlank() && fields[3].equals(uid, true) && fields[4].matches(Regex("[0-9a-fA-F]{12}"))
 }
 
 internal fun readRaw(uid: String, records: Array<out NdefRecord>): RawBand? {

@@ -199,6 +199,7 @@ def install_scanner_triggers(conn):
         ("tickets", "ticket_code, cei_ref, full_name, tier, status, age_band, guardian_verified"),
         ("wristbands", "wristband_uid, state"),
         ("band_faces", "wristband_uid, sealed"),
+        ("ticket_identity", "thumbnail_jxl"),
     ):
         for action in ("INSERT", "DELETE", "UPDATE"):
             event = f"UPDATE OF pass_id, {fields}" if action == "UPDATE" else action
