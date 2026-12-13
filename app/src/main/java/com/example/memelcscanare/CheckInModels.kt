@@ -81,7 +81,9 @@ data class ValidateResult(
     val fromCache: Boolean = false,
     val supportsFace: Boolean = false,
     val precheckRevision: String? = null,
-    val supportsPrecheck: Boolean = false
+    val supportsPrecheck: Boolean = false,
+    val supportsQueue: Boolean = false,
+    val faceJob: String? = null
 ) {
     val canRegister: Boolean
         get() = !allowed && !needsGuardian && ticket == null &&
@@ -141,7 +143,7 @@ internal fun CheckInUiState.afterPhotoMatch(template: ByteArray? = null, reuse: 
         state = CheckInState.BRACELET_WRITE,
         bandWrite = BandWrite.Ready,
         errorMessage = null,
-        selectedRevision = validateResult?.precheckRevision?.takeIf { reuse && canEnrollFace() },
+        selectedRevision = validateResult?.precheckRevision?.takeIf { reuse && canUseSavedFace() },
         faceTemplate = template?.takeIf { !reuse && it.size == 320 && canEnrollFace() },
         ceiReadResult = ceiReadResult?.copy(portrait = null)
     )

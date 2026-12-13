@@ -128,6 +128,24 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
+                LaunchedEffect(uiState.apiBaseUrl, hasLocalNetworkPermission) {
+                    if (hasLocalNetworkPermission) {
+                        val server = uiState.apiBaseUrl.trim().trimEnd('/')
+                        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                            processFaceQueue(applicationContext, server)
+                        }
+                    }
+                }
+                LaunchedEffect(uiState.state, uiState.validateResult?.ticket?.passId, uiState.apiBaseUrl) {
+                    if (uiState.state == CheckInState.PHOTO_REVIEW && uiState.validateResult?.supportsQueue == true) {
+                        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                            while (true) {
+                                delay(3500)
+                                viewModel.refreshFaceJob()
+                            }
+                        }
+                    }
+                }
                 var ceiStatus by remember(uiState.state, uiState.mrzData) {
                     mutableStateOf("Starting NFC reader…")
                 }

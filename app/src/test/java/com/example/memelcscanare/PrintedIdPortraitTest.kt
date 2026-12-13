@@ -22,6 +22,13 @@ class PrintedIdPortraitTest {
         )
         assertTrue(state.canCapturePrintedPortrait())
         assertFalse(state.canEnrollFace())
+        val online = state.copy(apiBaseUrl = "https://gate",
+            validateResult = result.copy(supportsFace = true, precheckRevision = "prepared"))
+        assertTrue(online.canUseSavedFace())
+        assertEquals("prepared", online.afterPhotoMatch(reuse = true).selectedRevision)
+        assertFalse(online.copy(documentCheck = null).canUseSavedFace())
+        assertFalse(online.copy(apiBaseUrl = "http://gate").canUseSavedFace())
+        assertFalse(online.copy(validateResult = online.validateResult!!.copy(fromCache = true)).canUseSavedFace())
         assertFalse(state.copy(documentCheck = null).canCapturePrintedPortrait())
         assertFalse(state.copy(ceiReadResult = id.copy(chipRead = true)).canCapturePrintedPortrait())
         assertFalse(state.copy(ceiReadResult = id.copy(documentNumber = "other")).canCapturePrintedPortrait())

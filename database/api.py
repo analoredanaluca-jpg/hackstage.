@@ -4,6 +4,7 @@ import hashlib
 import json
 import time
 import uuid
+import unicodedata
 from datetime import datetime
 from pathlib import Path
 from fastapi import Depends, FastAPI, HTTPException, Request
@@ -13,6 +14,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from typing import Literal
 import face
+import face_queue
 import identity
 import raw_band
 
@@ -184,7 +186,9 @@ def list_tickets(request: Request, since: str | None = None, photos: bool = Fals
                i.thumbnail_jxl IS NOT NULL AS has_thumbnail,
                i.face_int5 IS NOT NULL AS has_fingerprint,
                EXISTS(SELECT 1 FROM precheck_faces p WHERE p.pass_id=t.pass_id
-                      AND p.model=?) AS face_prechecked
+                      AND p.model=?) AS face_prechecked,
+               (SELECT state FROM face_jobs WHERE pass_id=t.pass_id) AS face_job,
+               f.sealed IS NOT NULL AS face_bound
         FROM tickets t
         LEFT JOIN wristbands w ON w.pass_id = t.pass_id
         LEFT JOIN ticket_identity i ON i.pass_id = t.pass_id
@@ -198,8 +202,17 @@ def list_tickets(request: Request, since: str | None = None, photos: bool = Fals
     return [raw_band.profile(key, r) for r in rows]
 
 
+def name_parts(name: str) -> list[str]:
+    # MRZ transliteration, surname order and hyphenated given names can differ.
+    decomposed = unicodedata.normalize("NFD", name.casefold())
+    plain = "".join(c for c in decomposed if not unicodedata.combining(c))
+    return sorted(plain.replace("-", " ").replace("<", " ").split())
+
+
 class PortraitStatusRequest(BaseModel):
     cei_ref: str
+    full_name: str = ""
+    dob: str = ""
 
 
 @app.post("/api/tickets/portrait-status")
@@ -210,6 +223,17 @@ def portrait_status(req: PortraitStatusRequest):
             SELECT 1 FROM tickets t JOIN ticket_identity i USING(pass_id)
             WHERE UPPER(t.cei_ref) = ? AND i.thumbnail_jxl IS NOT NULL
         """, (req.cei_ref.strip().upper(),)).fetchone()
+        # A possible unlinked portrait only suppresses DG2. It grants no ticket access.
+        if not found and req.dob and req.full_name:
+            parts = name_parts(req.full_name)
+            candidates = conn.execute("""
+                SELECT t.full_name FROM tickets t JOIN ticket_identity i USING(pass_id)
+                WHERE t.status='PRECHECKED' AND t.dob=? AND COALESCE(t.cei_ref,'')=''
+                  AND i.thumbnail_jxl IS NOT NULL
+                  AND NOT EXISTS (SELECT 1 FROM wristbands WHERE pass_id=t.pass_id)
+                  AND NOT EXISTS (SELECT 1 FROM tickets WHERE UPPER(cei_ref)=?)
+            """, (req.dob, req.cei_ref.strip().upper()))
+            found = parts and any(name_parts(row[0]) == parts for row in candidates)
         return {"has_thumbnail": bool(found)}
     finally:
         conn.close()
@@ -284,6 +308,8 @@ def validate_ticket(req: ValidateRequest):
                 "SELECT revision FROM precheck_faces WHERE pass_id=? AND model=?",
                 (t["pass_id"], face.MODEL),
             ).fetchone()
+            job = conn.execute("SELECT state FROM face_jobs WHERE pass_id=?", (t["pass_id"],)).fetchone()
+            t["face_job"] = job["state"] if job else None
             t["precheck_revision"] = saved["revision"] if saved else None
     if t["status"] == "REFUNDED" or t["status"] == "BLOCKED":
         return {"allowed": False, "needs_guardian": False, "reason": f"Ticket status is {t['status']}", "ticket": t}
@@ -314,6 +340,9 @@ def require_local_gateway(request: Request):
         raise HTTPException(403, "Use the HTTPS gate gateway.")
 
 
+app.include_router(face_queue.router, dependencies=[Depends(require_local_gateway)])
+
+
 @app.post("/api/tickets/precheck-face", dependencies=[Depends(require_local_gateway)])
 def precheck_face(req: PrecheckFaceRequest):
     packed = face.vector(req.face_int5)
@@ -330,6 +359,7 @@ def precheck_face(req: PrecheckFaceRequest):
         if hashlib.sha256(preview).hexdigest() != req.photo_sha256:
             raise HTTPException(409, "Photo changed. Review it again.")
         conn.execute("UPDATE ticket_identity SET face_int5=? WHERE pass_id=?", (packed, req.pass_id))
+        conn.execute("DELETE FROM face_jobs WHERE pass_id=?", (req.pass_id,))
         conn.execute("INSERT INTO precheck_faces VALUES (?, ?, ?)",
                      (req.pass_id, face.MODEL, uuid.uuid4().hex))
     return {"prechecked": True}
@@ -597,7 +627,24 @@ def register_mock_ticket(req: RegisterMockTicketRequest):
                 record_event(conn, "TICKET_CLAIMED", claimed["pass_id"], req.device_id,
                              {"from": "FRESH", "to": "PRECHECKED"})
                 return {"ok": True, "created": False, "claimed": True, "ticket": dict(claimed)}
+            if matched and matched["status"] == "PRECHECKED" and not matched["cei_ref"]:
+                parts = name_parts(name_clean)
+                if not parts or parts != name_parts(matched["full_name"]) or dob_clean != matched["dob"]:
+                    raise HTTPException(409, "Name or birth date differs from precheck. Verify the ID and ticket at the desk.")
+                check_identifier(conn, cei_clean)
+                linked = conn.execute("""
+                    UPDATE tickets SET cei_ref=?
+                    WHERE pass_id=? AND status='PRECHECKED' AND COALESCE(cei_ref,'')=''
+                      AND NOT EXISTS (SELECT 1 FROM wristbands WHERE pass_id=tickets.pass_id)
+                    RETURNING *
+                """, (cei_clean, matched["pass_id"])).fetchone()
+                if not linked:
+                    raise HTTPException(409, "Ticket is no longer available for linking.")
+                record_event(conn, "DOCUMENT_LINKED", linked["pass_id"], req.device_id, {})
+                return {"ok": True, "created": False, "ticket": dict(linked)}
             if matched:
+                if req.require_issued and matched["status"] == "REGISTERED" and not matched["cei_ref"]:
+                    raise HTTPException(409, "Ticket matched. Complete precheck at the desk before continuing.")
                 if (matched["cei_ref"] or "").upper() != cei_clean:
                     raise HTTPException(409, "This ticket belongs to a different document")
                 if req.require_issued and matched["status"] == "REGISTERED":

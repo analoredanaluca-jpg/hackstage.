@@ -684,7 +684,7 @@ private fun RegisterTicketContent(
         )
         OutlinedTextField(
             value = uiState.regFullName,
-            readOnly = uiState.documentCheck != null,
+            readOnly = uiState.documentCheck != null || uiState.ceiReadResult?.chipRead == true,
             onValueChange = {
                 onFormChange(uiState.regCeiRef, it, uiState.regDob, uiState.regTier, uiState.regGuardianVerified)
             },
@@ -694,7 +694,7 @@ private fun RegisterTicketContent(
         )
         OutlinedTextField(
             value = uiState.regDob,
-            readOnly = uiState.documentCheck != null,
+            readOnly = uiState.documentCheck != null || uiState.ceiReadResult?.chipRead == true,
             onValueChange = {
                 onFormChange(uiState.regCeiRef, uiState.regFullName, it, uiState.regTier, uiState.regGuardianVerified)
             },

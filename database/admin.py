@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field, StrictInt
 from starlette.concurrency import run_in_threadpool
 
 from admission import bind_band, check_identifier, create_ticket, record_event, verify_admission
+import face_queue
 from identity import make_thumbnail, pack_int5, preview_png, unpack_int5
 from init_central_db import calc_age_band, festival_day, free_sponsor_bit, get_connection, transaction
 from seed import seed_demo
@@ -31,6 +32,11 @@ def local_only(request: Request, response: Response):
 router = APIRouter(prefix="/admin", dependencies=[Depends(local_only)])
 Artifact = Literal["thumbnail", "fingerprint"]
 COLUMNS = {"thumbnail": "thumbnail_jxl", "fingerprint": "face_int5"}
+
+
+@router.post("/tickets/{pass_id}/queue-face")
+def queue_portrait(pass_id: str, data: face_queue.Consent):
+    return face_queue.enqueue(pass_id)
 
 
 class Demo(BaseModel):

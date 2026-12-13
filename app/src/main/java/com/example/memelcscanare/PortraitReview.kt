@@ -176,6 +176,8 @@ internal fun PortraitReview(
     val review = state.state == CheckInState.PHOTO_REVIEW
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
+    var queued by remember(ticket, server, state.validateResult?.faceJob) { mutableStateOf(false) }
+    var queueError by remember(ticket, server) { mutableStateOf(false) }
     var prepared by remember(ticket, server) { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
     val available = remember { ArcFace.available(context) }
@@ -210,16 +212,41 @@ internal fun PortraitReview(
                     }) { Text(if (cameraGranted) "Capture ID portrait" else "Allow camera for ID portrait") }
                 }
                 Text("Compare the guest with the original ID and any photo shown. If they match, continue to the wristband step.")
+                val pending = queued || state.validateResult?.faceJob in listOf("queued", "processing")
+                if (!prepared && state.canUseSavedFace() && ticket != null && result.photoHash != null &&
+                    state.validateResult?.supportsQueue == true && state.validateResult.precheckRevision == null) {
+                    if (pending) {
+                        Text("Encoding queued. Wait here for the embedding or issue now and use Repair wristband later.")
+                        OutlinedButton(onClick = onCancel) { Text("Finish without issuing a band") }
+                    } else {
+                        if (state.validateResult.faceJob == "failed") {
+                            Text("Encoding failed. Check the saved portrait before retrying.")
+                        }
+                        Text("With consent, a gate device can encode this photo for the guest’s wristband.")
+                        OutlinedButton(enabled = !busy, modifier = Modifier.fillMaxWidth(), onClick = {
+                            busy = true
+                            scope.launch {
+                                try {
+                                    queued = queuePortrait(server, ticket, result.photoHash)
+                                    queueError = !queued
+                                } finally {
+                                    busy = false
+                                }
+                            }
+                        }) { Text("Queue face encoding with consent") }
+                        if (queueError) Text("Could not confirm the queue request. Check the server.")
+                    }
+                }
                 if (prepared) {
                     Text("Pre-check-in saved. Photo and embedding are ready. No wristband issued.")
                     Button(onClick = onCancel) { Text("Done") }
-                } else if (state.canEnrollFace() && state.validateResult?.precheckRevision != null &&
+                } else if (state.canUseSavedFace() && state.validateResult?.precheckRevision != null &&
                     result.ticket != null) {
                     Text("Face embedding on file. With consent, encrypt it on the wristband.")
                     OutlinedButton(onClick = { onMatch(null, true) }, modifier = Modifier.fillMaxWidth()) {
                         Text("Match confirmed · Use saved embedding")
                     }
-                } else if (state.canEnrollFace() && image != null && available) {
+                } else if (!pending && state.canEnrollFace() && image != null && available) {
                     val source = if (result.ticket != null) "saved ticket photo" else "ID chip"
                     Text("Optional research demo · Use the $source only with the guest’s consent. " +
                         "Pre-check-in saves the embedding on the server. Enrollment also writes it encrypted to a wristband.",

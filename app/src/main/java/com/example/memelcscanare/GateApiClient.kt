@@ -75,16 +75,23 @@ object GateApiClient {
         }
     }
 
-    fun hasPortrait(baseUrl: String, documentNumber: String): Boolean {
-        val response = postJson(
-            "${normalizeBaseUrl(baseUrl)}/api/tickets/portrait-status",
-            JSONObject().put("cei_ref", documentNumber), 1200
-        )
-        if (!response.optBoolean("_http_error")) return response.optBoolean("has_thumbnail")
-        // Older LAN gateways expose the flag only on the read-only ticket snapshot.
-        if (response.optInt("_http_status") !in listOf(403, 404, 405)) return false
-        val snapshot = getRaw("${normalizeBaseUrl(baseUrl)}/api/tickets", 2200) ?: return false
-        return runCatching { snapshotHasPortrait(JSONArray(snapshot), documentNumber) }.getOrDefault(false)
+    fun hasPortrait(
+        baseUrl: String,
+        documentNumber: String,
+        fullName: String = "",
+        dob: String = ""
+    ): Boolean? {
+        val base = normalizeBaseUrl(baseUrl)
+        val payload = JSONObject().put("cei_ref", documentNumber)
+        if (base.startsWith("https://") && fullName.isNotBlank() && dob.isNotBlank()) {
+            payload.put("full_name", fullName).put("dob", dob)
+        }
+        val response = postJson("$base/api/tickets/portrait-status", payload, 1200)
+        (response.opt("has_thumbnail") as? Boolean)?.let { return it }
+        // A timeout or an unsupported gateway is not evidence that the photo is missing.
+        if (response.optInt("_http_status") !in listOf(403, 404, 405)) return null
+        val snapshot = getRaw("${normalizeBaseUrl(baseUrl)}/api/tickets", 2200) ?: return null
+        return runCatching { snapshotHasPortrait(JSONArray(snapshot), documentNumber) }.getOrNull()
     }
 
     internal fun snapshotHasPortrait(tickets: JSONArray, documentNumber: String): Boolean {
@@ -141,6 +148,8 @@ object GateApiClient {
             needsGuardian = needsGuardian,
             reason = reason,
             ticket = ticket,
+            supportsQueue = ticketJson?.has("face_job") == true,
+            faceJob = ticketJson?.optString("face_job")?.takeUnless { it == "null" },
             supportsPrecheck = ticketJson?.has("precheck_revision") == true,
             precheckRevision = ticketJson?.optString("precheck_revision")
                 ?.takeIf { it.matches(Regex("[a-f0-9]{32}")) },

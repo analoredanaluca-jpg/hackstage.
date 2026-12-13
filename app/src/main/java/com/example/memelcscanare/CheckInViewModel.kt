@@ -427,6 +427,20 @@ class CheckInViewModel : ViewModel() {
         }
     }
 
+    suspend fun refreshFaceJob() {
+        val state = _uiState.value
+        val validation = state.validateResult ?: return
+        val ticket = validation.ticket ?: return
+        if (!state.canUseSavedFace() || validation.precheckRevision != null) return
+        val fresh = GateApiClient.validate(state.apiBaseUrl, ticket.ceiRef, documentOnly = true)
+        if (fresh.ticket?.passId != ticket.passId || !fresh.supportsQueue ||
+            !(fresh.allowed || (fresh.needsGuardian && state.guardianOverride))) return
+        _uiState.compareAndSet(state, state.copy(validateResult = validation.copy(
+            faceJob = fresh.faceJob,
+            precheckRevision = fresh.precheckRevision
+        )))
+    }
+
     fun confirmPhotoMatch(template: ByteArray? = null, reuse: Boolean = false) {
         history.clear()
         _uiState.update { it.afterPhotoMatch(template, reuse) }
@@ -562,14 +576,14 @@ class CheckInViewModel : ViewModel() {
             }
         }
     }
+}
 
-    private fun formatMrzDobToIso(raw: String): String {
-        val digits = raw.filter { it.isDigit() }
-        if (digits.length != 6) return raw
-        val yy = digits.substring(0, 2).toIntOrNull() ?: return raw
-        val mm = digits.substring(2, 4)
-        val dd = digits.substring(4, 6)
-        val century = if (yy <= 29) "20" else "19"
-        return "$century${digits.substring(0, 2)}-$mm-$dd"
-    }
+internal fun formatMrzDobToIso(raw: String): String {
+    val digits = raw.filter { it.isDigit() }
+    if (digits.length != 6) return raw
+    val yy = digits.substring(0, 2).toIntOrNull() ?: return raw
+    val mm = digits.substring(2, 4)
+    val dd = digits.substring(4, 6)
+    val century = if (yy <= 29) "20" else "19"
+    return "$century${digits.substring(0, 2)}-$mm-$dd"
 }

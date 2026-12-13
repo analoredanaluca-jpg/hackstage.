@@ -101,7 +101,7 @@ class FestivalNfcController(private val activity: ComponentActivity) {
         }
         val session = readerSession
         val stored = activity.lifecycleScope.async(Dispatchers.IO) {
-            GateApiClient.hasPortrait(server, mrzData.documentNumber)
+            GateApiClient.hasPortrait(server, documentKey(mrzData.documentNumber))
         }
         try {
             adapter.enableReaderMode(activity, { tag ->
@@ -123,7 +123,11 @@ class FestivalNfcController(private val activity: ComponentActivity) {
                         if (session != readerSession) return@launch
                         readCeiTag(
                             card, mrzData, ::status,
-                            hasPortrait = { stored.await() },
+                            hasPortrait = { number, name, dob ->
+                                portraitOnFile(mrzData.documentNumber, number, stored.await()) {
+                                    GateApiClient.hasPortrait(server, it, name, formatMrzDobToIso(dob))
+                                }
+                            },
                             onSuccess = { if (session == readerSession) onSuccess(it) },
                             onInterrupted = { if (session == readerSession) onInterrupted() },
                             onError = { if (session == readerSession) onError(it) }
@@ -146,7 +150,7 @@ class FestivalNfcController(private val activity: ComponentActivity) {
         isoDep: IsoDep,
         mrzData: MrzData,
         onStatus: (String) -> Unit,
-        hasPortrait: suspend () -> Boolean,
+        hasPortrait: suspend (String, String, String) -> Boolean,
         onSuccess: (CeiReadResult) -> Unit,
         onInterrupted: () -> Unit,
         onError: (String) -> Unit
@@ -208,7 +212,8 @@ class FestivalNfcController(private val activity: ComponentActivity) {
                 .trim()
             val summary = "$fullName | Doc: ${mrzInfo.documentNumber} | DOB: ${mrzInfo.dateOfBirth} | Nat: ${mrzInfo.nationality}"
 
-            val skipPortrait = mrzData.documentNumber.equals(mrzInfo.documentNumber, true) && hasPortrait()
+            val document = documentKey(mrzInfo.documentNumber)
+            val skipPortrait = hasPortrait(document, fullName, mrzInfo.dateOfBirth)
             val portrait = if (skipPortrait) null else try {
                 progress("reading portrait")
                 passportService.getInputStream(PassportService.EF_DG2, PassportService.DEFAULT_MAX_BLOCKSIZE).use { stream ->
@@ -231,7 +236,7 @@ class FestivalNfcController(private val activity: ComponentActivity) {
             }
             val result = CeiReadResult(
                 summary = summary,
-                documentNumber = mrzInfo.documentNumber,
+                documentNumber = document,
                 fullName = fullName,
                 dateOfBirth = mrzInfo.dateOfBirth,
                 nationality = mrzInfo.nationality,
@@ -419,6 +424,22 @@ internal fun Throwable.isNfcInterruption(): Boolean {
     val root = generateSequence(this) { it.cause }.last()
     return root is android.nfc.TagLostException || root is SecurityException ||
         (root is IOException && generateSequence(this) { it.cause }.any { it is CardServiceException })
+}
+
+internal fun documentKey(number: String) = number.trim().trimEnd('<').uppercase()
+
+internal fun portraitOnFile(
+    printed: String,
+    chip: String,
+    prefetched: Boolean?,
+    lookup: (String) -> Boolean?
+): Boolean {
+    val number = documentKey(chip)
+    if (number.isEmpty()) return true
+    if (number == documentKey(printed) && prefetched == true) return true
+    // A number-only miss can still have a prechecked portrait awaiting its first ID link.
+    // Keep the ID read text-only if the server still cannot confirm a missing portrait.
+    return lookup(number) != false
 }
 
 // DG2 contains the photo plus its biometric headers. Bound the allocation before

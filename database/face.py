@@ -41,10 +41,15 @@ def aad(pass_id: str, uid: str) -> bytes:
     return f"{MODEL}\0{pass_id}\0{uid.upper()}".encode()
 
 
-def enroll(conn, pass_id: str, uid: str, packed: bytes) -> bytes:
+def seal(pass_id: str, uid: str, packed: bytes) -> tuple[bytes, bytes]:
     key = AESGCM.generate_key(bit_length=256)
     nonce = secrets.token_bytes(12)
     sealed = nonce + AESGCM(key).encrypt(nonce, packed, aad(pass_id, uid))
+    return key, sealed
+
+
+def enroll(conn, pass_id: str, uid: str, packed: bytes) -> bytes:
+    key, sealed = seal(pass_id, uid, packed)
     conn.execute("""
         INSERT INTO ticket_identity(pass_id, face_int5) VALUES (?, ?)
         ON CONFLICT(pass_id) DO UPDATE SET face_int5 = excluded.face_int5

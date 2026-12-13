@@ -34,14 +34,14 @@ class ThumbnailIntegrationTest {
                 val pass = requireNotNull(band.holder).passId
                 val before = requireNotNull(api.countsFor(pass)?.scansToday)
                 val doc = GateApiClient.fetchTickets(server).getOrThrow().first { it.passId == pass }.ceiRef
-                assertFalse(GateApiClient.hasPortrait(server, doc))
+                assertEquals(false, GateApiClient.hasPortrait(server, doc))
                 val jpeg = ByteArrayOutputStream().apply {
                     Bitmap.createBitmap(320, 400, Bitmap.Config.ARGB_8888)
                         .compress(Bitmap.CompressFormat.JPEG, 90, this)
                 }.toByteArray()
                 val saved = loadPhotos(context, server, pass, jpeg, mayStore = true)
                 assertEquals("Thumbnail saved", saved.message)
-                assertTrue(GateApiClient.hasPortrait(server, doc))
+                assertEquals(true, GateApiClient.hasPortrait(server, doc))
                 val next = api.scan(input) {}
                 assertEquals(before, api.countsFor(pass)?.scansToday)
                 val confirmed = api.confirm(pass, ScanDirection.IN, offline = false)

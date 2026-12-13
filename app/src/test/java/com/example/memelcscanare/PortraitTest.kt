@@ -5,6 +5,15 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PortraitTest {
+    @Test fun chipNumberOverridesPrintedKeyAndUnknownNeverStartsPortraitRead() {
+        assertTrue(portraitOnFile("abc<", " ABC ", true) { error("Already confirmed") })
+        assertTrue(portraitOnFile("OCR", "abc<<", false) { it == "ABC" })
+        assertTrue(portraitOnFile("abc", "ABC", null) { null })
+        assertFalse(portraitOnFile("abc", "ABC", null) { false })
+        assertTrue(portraitOnFile("abc", "ABC", false) { true })
+        assertFalse(portraitOnFile("abc", "ABC", false) { false })
+    }
+
     @Test fun onlySkipChipForMatchingDocumentWithPhoto() {
         val tickets = JSONArray("""[{"cei_ref":"AB123","has_thumbnail":1},
             {"cei_ref":"AB456","has_thumbnail":0},{"cei_ref":null,"has_thumbnail":1}]""")

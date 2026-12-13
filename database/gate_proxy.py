@@ -75,6 +75,10 @@ def gateway(network):
                                                "/api/tickets/portrait-status", "/api/band/repair",
                                                "/api/band/raw-bind", "/api/band/raw-repair", "/api/band/clear")
         face = method == "POST" and path in ("/api/tickets/precheck-face", "/api/band/raw-face-bind", "/api/band/face-bind", "/api/band/face-verify")
+        face = face or (method == "POST" and path in (
+            "/api/face-jobs/queue", "/api/face-jobs/claim", "/api/face-jobs/finish",
+            "/api/face-jobs/stage", "/api/face-jobs/confirm",
+        ))
         if not (photo or read or write or (face and request.url.scheme == "https")):
             raise HTTPException(403)
         body = bytearray()

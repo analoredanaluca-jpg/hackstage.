@@ -283,6 +283,100 @@ class ManagementTest(unittest.TestCase):
         self.assertNotIn("_sealed", self.ticket())
         self.assertNotIn("key_bytes", self.ticket())
 
+    def queue_fixture(self):
+        import hashlib
+        from face import encode, MODEL
+        from identity import pack_int5
+
+        buf = BytesIO()
+        Image.new("RGB", (22, 24), "green").save(buf, "JPEG")
+        photo = "/admin/tickets/PASS-0001/thumbnail"
+        self.assertEqual(self.client.put(photo, content=buf.getvalue()).status_code, 200)
+        preview = self.client.get(photo + "?preview=true").content
+        return dict(pass_id="PASS-0001", cei_ref="CEI-880001", consent=True,
+                    photo_sha256=hashlib.sha256(preview).hexdigest(),
+                    model=MODEL, face_int5=encode(pack_int5([15, -12] * 256)))
+
+    def test_queue_and_sync_after_issuance(self):
+        c = self.client
+        form = self.queue_fixture()
+        base = "/api/face-jobs/"
+        admin = "/admin/tickets/PASS-0001/queue-face"
+        self.assertEqual(c.post(admin, json={"consent": False}).status_code, 422)
+        self.assertEqual(c.post(admin, json={"consent": True}).status_code, 200)
+        job = c.post(base+"claim", json=form).json()
+        self.assertEqual(job["pass_id"], form["pass_id"])
+        self.assertEqual(c.post(base+"claim", json=form).json(), {})
+        self.assertEqual(self.ticket()["face_job"], "processing")
+        band = dict(wristband_uid="04ABCD", format=2)
+        issued = c.post("/api/band/raw-bind", json=dict(band, pass_id=form["pass_id"], capacity=144)).json()
+        result = dict(form, **job)
+        self.assertEqual(c.post(base+"finish", json=dict(result, lease="old")).status_code, 409)
+        self.assertTrue(c.post(base+"finish", json=result).json()["ready"])
+        self.assertEqual(c.post(base+"finish", json=result).status_code, 409)
+        self.assertEqual(self.ticket()["face_job"], "ready")
+        self.assertTrue(c.post("/api/tickets/portrait-status", json=form).json()["has_thumbnail"])
+        staged = c.post(base+"stage", json=band).json()
+        self.assertEqual(staged["ndef_bytes"], 391)
+        self.assertEqual(staged, c.post(base+"stage", json=band).json())
+        self.assertEqual(self.ticket()["band_digest"], issued["band_digest"])
+        self.assertEqual(c.post(base+"confirm", json=issued).status_code, 409)
+        self.assertTrue(c.post(base+"confirm", json=staged).json()["confirmed"])
+        self.assertEqual(self.ticket()["band_digest"], staged["band_digest"])
+        self.assertIsNone(self.ticket()["face_job"])
+        self.assertEqual(c.post("/api/band/raw-repair", json=band).json(), staged)
+        self.assertEqual(c.post(base+"stage", json=band).json(), {})
+
+    def test_sync_existing_precheck_without_reencoding(self):
+        c = self.client
+        form = self.queue_fixture()
+        self.assertEqual(c.post("/api/tickets/precheck-face", json=form).status_code, 200)
+        band = dict(wristband_uid="04ABCD", format=2)
+        issued = c.post("/api/band/raw-bind", json=dict(band, pass_id=form["pass_id"], capacity=144))
+        self.assertEqual(issued.status_code, 200)
+        queued = c.post("/admin/tickets/PASS-0001/queue-face", json={"consent": True})
+        self.assertTrue(queued.json()["ready"])
+        self.assertEqual(c.post("/api/face-jobs/claim", json=form).json(), {})
+        self.assertEqual(c.post("/api/face-jobs/stage", json=band).json()["ndef_bytes"], 391)
+
+    def test_queued_face_ready_before_issuance(self):
+        c = self.client
+        form = self.queue_fixture()
+        base = "/api/face-jobs/"
+        self.assertTrue(c.post(base+"queue", json=form).json()["queued"])
+        job = c.post(base+"claim", json=form).json()
+        self.assertTrue(c.post(base+"finish", json=dict(form, **job)).json()["ready"])
+        validated = c.post("/api/validate", json={"query": form["cei_ref"]}).json()["ticket"]
+        self.assertEqual(validated["face_job"], "ready")
+        self.assertNotIn("face_int5", validated)
+        bind = dict(pass_id=form["pass_id"], wristband_uid="04ABCD", model=form["model"],
+                    precheck_revision=validated["precheck_revision"], capacity=391, format=2)
+        self.assertEqual(c.post("/api/band/raw-face-bind", json=bind).json()["ndef_bytes"], 391)
+        self.assertIsNone(self.ticket()["face_job"])
+        self.assertTrue(self.ticket()["face_bound"])
+
+    def test_printed_queue_retry_and_invalidation(self):
+        c = self.client
+        form = self.queue_fixture()
+        base = "/api/face-jobs/"
+        for change in (dict(cei_ref="OTHER"), dict(photo_sha256="changed")):
+            self.assertEqual(c.post(base+"queue", json=dict(form, **change)).status_code, 409)
+        self.assertTrue(c.post(base+"queue", json=form).json()["queued"])
+        job = c.post(base+"claim", json=form).json()
+        with patch("face_queue.time.time", return_value=2**32):
+            reclaimed = c.post(base+"claim", json=form).json()
+        self.assertNotEqual(job["lease"], reclaimed["lease"])
+        self.assertEqual(c.post(base+"finish", json=dict(form, **job)).status_code, 409)
+        failure = dict(form, **reclaimed)
+        failure.pop("face_int5")
+        self.assertFalse(c.post(base+"finish", json=failure).json()["ready"])
+        self.assertEqual(self.ticket()["face_job"], "failed")
+        c.post(base+"queue", json=form)
+        job = c.post(base+"claim", json=form).json()
+        c.delete("/admin/tickets/PASS-0001/thumbnail")
+        self.assertEqual(c.post(base+"finish", json=dict(form, **job)).status_code, 409)
+        self.assertIsNone(self.ticket()["face_job"])
+
     def test_precheck_face(self):
         import hashlib
         from face import encode, MODEL
@@ -483,6 +577,42 @@ class ManagementTest(unittest.TestCase):
         self.client.put(route, json={"visited": False})
         self.assertEqual(self.ticket()["sponsor_bitmap"], 1)
         self.assertEqual(self.ticket("PASS-0002")["sponsor_bitmap"], 0)
+
+    def test_first_document_link_preserves_prechecked_ticket(self):
+        c = self.client
+        original = dict(full_name="Șerban Ana-Maria", dob="2000-02-01", tier="VIP",
+                        guardian_verified=False, status="PRECHECKED")
+        ticket = c.post("/admin/tickets", json=original).json()["ticket"]
+        pid = ticket["pass_id"]
+        buf = BytesIO()
+        Image.new("RGB", (22, 24), "green").save(buf, "JPEG")
+        photo = f"/admin/tickets/{pid}/thumbnail"
+        self.assertEqual(c.put(photo, content=buf.getvalue()).status_code, 200)
+        before = c.get(photo).content
+        c.post(f"/admin/tickets/{pid}/queue-face", json={"consent": True})
+        data = dict(require_issued=True, ticket_code=ticket["ticket_code"], cei_ref="NEW-DOC",
+                    full_name="ANA MARIA SERBAN", dob=original["dob"], tier="GA", guardian_verified=True)
+        status = "/api/tickets/portrait-status"
+        register = "/api/tickets/register"
+        self.assertTrue(c.post(status, json=data).json()["has_thumbnail"])
+        self.assertFalse(c.post(status, json=dict(data, dob="2001-02-01")).json()["has_thumbnail"])
+        self.assertEqual(c.post("/api/validate", json={"query":"NEW-DOC"}).status_code, 404)
+        for changes in (dict(full_name="ANA SERBAN"), dict(dob="2001-02-01"), dict(cei_ref="CEI-880001")):
+            self.assertEqual(c.post(register, json=dict(data, **changes)).status_code, 409)
+        self.assertIsNone(self.ticket(pid)["cei_ref"])
+        for _ in range(2):
+            linked = c.post(register, json=data)
+            self.assertEqual(linked.status_code, 200, linked.text)
+            self.assertEqual(linked.json()["ticket"]["pass_id"], pid)
+        updated = self.ticket(pid)
+        self.assertEqual(updated["cei_ref"], "NEW-DOC")
+        for field in original:
+            self.assertEqual(updated[field], ticket[field])
+        self.assertEqual(updated["face_job"], "queued")
+        self.assertEqual(c.get(photo).content, before)
+        self.assertTrue(c.post(status, json={"cei_ref":"NEW-DOC"}).json()["has_thumbnail"])
+        self.assertTrue(c.post("/api/validate", json={"query":"NEW-DOC","document_only":True}).json()["allowed"])
+        self.assertEqual(c.post(register, json=dict(data, cei_ref="OTHER")).status_code, 409)
 
     def test_document_first_registration(self):
         def lookup(query):

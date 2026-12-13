@@ -53,7 +53,7 @@ Deploy the updated API and HTTPS gateway together. Without the repair endpoint, 
 ## Read an electronic ID
 
 1. Choose **Scan ID**. The app looks up the document before asking for a ticket. A matching eligible prechecked ticket goes to review. For a new guest, scan an issued Fresh QR when prompted. Frame the printed MRZ lines in the camera. The app checks the document number, birth date and expiry date against their check digits on the phone. **Tools → Quick Test MRZ** uses fictitious data and cannot unlock a real card.
-2. When the NFC prompt appears, rest the phone’s NFC antenna over the ID and hold both still. The first authentication reply can take up to a minute. When no thumbnail is on file, keep the card in place while the portrait percentage advances. A saved thumbnail lets the app skip this step.
+2. When the NFC prompt appears, rest the phone’s NFC antenna over the ID and hold both still. The first authentication reply can take up to a minute. When no thumbnail is on file, keep the card in place while the portrait percentage advances. The app checks the document number read from the chip and skips the portrait when a thumbnail exists. If the lookup still fails after retrying, the app reads only the text. Recheck connectivity and rescan if the guest needs a first portrait.
 3. If contact breaks, the reader starts one fresh NFC session using the same MRZ. Lift and replace the card if the phone is waiting for it. After a second interruption, choose **Retry NFC** to start again without the camera. If the printed values differ from the ones on screen, use **Rescan MRZ**. Ticket lookup runs after the chip read. A lookup error can be retried without reading the chip again.
 
 ## Optional one-to-one face comparison
@@ -91,4 +91,12 @@ See [API_HANDOFF.md](API_HANDOFF.md) for request examples, cache behavior, error
 
 After scanning the MRZ or confirming a document manually, validate the ticket online. If the matching ticket has no photo, ask for consent and choose **Capture ID portrait**. Flip the ID if needed, frame only the printed photo and tap **Capture portrait**. Check the crop for glare, other faces and visible document text. Choose **Retake**, **Cancel** or **Save with consent**.
 
-The app detects the face locally and sends only the approved crop to the HTTPS ticket photo endpoint. It leaves existing photos intact. This step is optional and does not enroll a face template. Compare the guest with the original ID before continuing.
+The app detects the face locally and sends only the approved crop to the HTTPS ticket photo endpoint. It leaves existing photos intact. Compare the guest with the original ID before continuing.
+
+## Queued face encoding
+
+With consent, select **Queue face encoding with consent** after saving a printed portrait, or **Queue face encoding** on the ticket in Mission Control. Leave check-in open on a debug phone with the research models installed. Jobs are held on the server until a phone is available.
+
+- Before issuance, wait on photo review for **Use saved embedding**. Alternatively issue a standard band immediately and sync it later.
+- After issuance, wait for **Sync band** in Mission Control. Open **Inspect or repair wristband**, inspect the physical band and check the pass. Lift it, select **Confirm face sync** and tap the same writable band again. The encrypted record needs a formatted NTAG215 or larger with enough space for existing extras.
+- If server confirmation is interrupted after writing, inspect the same band again while online. The server keeps the previous digest active until the phone confirms the new one. Refresh scanner caches before offline use.

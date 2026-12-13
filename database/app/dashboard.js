@@ -127,12 +127,14 @@ function ticketRow(t) {
   const initials=t.full_name.trim().split(/\s+/).slice(0,2).map(s=>s[0]).join("").toUpperCase();
   const color=[...t.pass_id].reduce((n,c)=>n+c.charCodeAt(0),0)%5;
   const bars=sponsors.length<=8?sponsors.map(s=>`<i class="${visited(t,s.bit)?"on":""}"></i>`).join(""):"";
+  const encoding=t.face_job==="ready" && t.wristband_uid?"Sync band":
+    ({queued:"Face queued",processing:"Encoding",ready:"Face ready",failed:"Encoding failed"})[t.face_job];
   const action=t.status==="FRESH"?"Show QR":t.status==="REGISTERED"?"Precheck":t.status==="PRECHECKED"?"Check in":"";
   return `<tr data-id="${esc(t.pass_id)}">
     <td><button class="person"><span class="avatar c${color}">${t.status==="FRESH"?"#":esc(initials)}</span>${t.status==="FRESH"?"Fresh ticket":esc(t.full_name)}</button></td>
     <td class="mono">${esc(t.pass_id)}</td>
     <td><span class="tier ${esc(t.tier)}">${esc(t.tier)}</span></td>
-    <td><span class="badge ${esc(t.status)}">${esc(statuses[t.status]||t.status)}</span></td>
+    <td><span class="badge ${esc(t.status)}">${esc(statuses[t.status]||t.status)}</span>${encoding?`<br><small>${esc(encoding)}</small>`:""}</td>
     <td class="center">${counts(t)}</td>
     <td><span class="visits">${bars}</span>${visits(t)} / ${sponsors.length}</td>
     <td class="end">${action && !t.wristband_uid?
@@ -400,6 +402,8 @@ function ticketDetail(t,advance=false) {
     </div>
     <div class="block"><h3>Face fingerprint · 512D INT5</h3>
       <p id="fingerStatus">${t.face_prechecked?"Photo and face embedding ready for check-in":t.has_fingerprint?"Stored · 320 bytes":"No fingerprint stored"}</p>
+      <p id="encodingStatus" role="status"></p>
+      <button type="button" class="secondary" id="queueFace">Queue face encoding</button>
       <textarea id="values" aria-label="Fingerprint values" rows="3" placeholder="Paste 512 integers from -16 to 15 as JSON, CSV or plain text"></textarea>
       ${artifactControls("fingerprint",t.has_fingerprint)}
     </div>`);
@@ -431,6 +435,29 @@ function ticketDetail(t,advance=false) {
     };
     return;
   }
+  function showEncoding(row) {
+    const button=$("#queueFace");
+    const states={
+      queued:"Queued · Open check-in on a phone with the face models.",
+      processing:"Encoding on a gate device…",
+      failed:"Encoding failed. Check that the portrait shows one clear face.",
+      ready:row.wristband_uid?"Ready · Use Repair wristband on the phone to sync the band.":"Ready for wristband issuance."
+    };
+    $("#encodingStatus").textContent=row.face_bound?"Encrypted face linked to band":states[row.face_job]||"";
+    $("#fingerStatus").textContent=row.face_prechecked?"Photo and face embedding ready":row.has_fingerprint?"Stored · 320 bytes":"No fingerprint stored";
+    button.hidden=!row.has_thumbnail || row.face_bound || row.face_job==="ready" ||
+      (row.face_prechecked && row.band_state!=="ACTIVE") ||
+      !["REGISTERED","PRECHECKED","CHECKED_IN"].includes(row.status) ||
+      ["queued","processing"].includes(row.face_job);
+    button.textContent=row.face_prechecked?"Queue saved embedding for band":row.face_job==="failed"?"Retry face encoding":"Queue face encoding";
+  }
+  showEncoding(t);
+  $("#queueFace").onclick=run(async()=>{
+    if(!confirm("Has this guest consented to using their saved portrait for face encoding and wristband sync?")) return;
+    const queued=await request(base+"/queue-face","POST",{consent:true});
+    await refresh();
+    notify(queued.ready?"Ready to sync the wristband.":"Face encoding queued.");
+  });
   const sponsorNames=sponsors.map(s=>[s.bit,s.name]);
   updateDetail=()=>{
     const current=tickets.find(row=>row.pass_id===t.pass_id);
@@ -443,6 +470,7 @@ function ticketDetail(t,advance=false) {
       "Details changed elsewhere. Reopen this ticket before editing.";
     $("#saveEdit").disabled=!current || edited;
     if(!current) return;
+    showEncoding(current);
     $("#scans").textContent=counts(current);
     $("#bitmap").textContent="0x"+current.sponsor_hex;
     if(!sponsorChange) document.querySelectorAll("[data-bit]").forEach(box=>{

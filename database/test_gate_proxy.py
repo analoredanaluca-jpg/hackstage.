@@ -56,6 +56,17 @@ class ProxyTest(unittest.TestCase):
                         trust_env=False,
                     ),
                 ):
+                    import hashlib
+                    from face import MODEL
+                    queued = client.post("/api/face-jobs/queue", json={
+                        "pass_id": "PASS-0001", "cei_ref": "CEI-880001", "consent": True,
+                        "photo_sha256": hashlib.sha256(response.content).hexdigest(),
+                    })
+                    self.assertEqual(queued.status_code, 200, queued.text)
+                    claim = client.post("/api/face-jobs/claim", json={"model": MODEL})
+                    self.assertEqual(claim.json()["pass_id"], "PASS-0001")
+                    self.assertEqual(client.post("http://gate/api/face-jobs/claim",
+                                                 json={"model": MODEL}).status_code, 403)
                     ver = client.get("/api/version")
                     cleared = client.post("/api/band/clear", json={"wristband_uid": "04A1B2C3D4"})
                 self.assertEqual(ver.status_code, 200)

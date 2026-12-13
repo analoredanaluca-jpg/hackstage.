@@ -85,7 +85,7 @@ class BandRepairActivity : ComponentActivity() {
                         val result = report
                         val plan = result?.plan
                         if (!waiting && !busy && result == null) {
-                            Text("Inspect the band first. Review the pass before restoring it or upgrading to RAW v2.")
+                            Text("Inspect the band to sync a queued face encoding or repair the ticket. Review the pass before writing.")
                         }
                         Card(shape = RoundedCornerShape(20.dp),
                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
@@ -115,7 +115,7 @@ class BandRepairActivity : ComponentActivity() {
                         if (!waiting && !busy) {
                             if (plan != null) {
                                 GateButton(onClick = { arm(plan) }, modifier = Modifier.fillMaxWidth()) {
-                                    Text("Confirm repair")
+                                    Text(if (plan.binding.staged) "Confirm face sync" else "Confirm repair")
                                 }
                             }
                             if (plan == null) {

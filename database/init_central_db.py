@@ -112,7 +112,7 @@ END;
 
 CREATE TRIGGER IF NOT EXISTS invalidate_precheck_document
 AFTER UPDATE OF cei_ref ON tickets
-WHEN NEW.cei_ref IS NOT OLD.cei_ref
+WHEN COALESCE(OLD.cei_ref,'') != '' AND NEW.cei_ref IS NOT OLD.cei_ref
 BEGIN
     DELETE FROM precheck_faces WHERE pass_id = OLD.pass_id;
 END;
@@ -129,6 +129,40 @@ AFTER UPDATE OF face_int5 ON ticket_identity
 WHEN NEW.face_int5 IS NOT OLD.face_int5
 BEGIN
     DELETE FROM band_faces WHERE pass_id = OLD.pass_id;
+END;
+
+CREATE TABLE IF NOT EXISTS face_jobs (
+    pass_id TEXT PRIMARY KEY REFERENCES ticket_identity(pass_id) ON DELETE CASCADE,
+    state TEXT NOT NULL CHECK(state IN ('queued','processing','failed','ready')),
+    lease TEXT,
+    expires INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS staged_faces (
+    pass_id TEXT PRIMARY KEY REFERENCES face_jobs(pass_id) ON DELETE CASCADE,
+    wristband_uid TEXT NOT NULL UNIQUE REFERENCES wristbands(wristband_uid) ON DELETE CASCADE,
+    key_bytes BLOB NOT NULL,
+    sealed BLOB NOT NULL
+);
+
+CREATE TRIGGER IF NOT EXISTS discard_face_job
+AFTER UPDATE OF thumbnail_jxl, face_int5 ON ticket_identity
+WHEN NEW.thumbnail_jxl IS NOT OLD.thumbnail_jxl OR NEW.face_int5 IS NOT OLD.face_int5
+BEGIN
+    DELETE FROM face_jobs WHERE pass_id=OLD.pass_id;
+END;
+
+CREATE TRIGGER IF NOT EXISTS discard_document_job
+AFTER UPDATE OF cei_ref ON tickets
+WHEN COALESCE(OLD.cei_ref,'') != '' AND NEW.cei_ref IS NOT OLD.cei_ref
+BEGIN
+    DELETE FROM face_jobs WHERE pass_id=OLD.pass_id;
+END;
+
+CREATE TRIGGER IF NOT EXISTS finish_face_job
+AFTER INSERT ON band_faces
+BEGIN
+    DELETE FROM face_jobs WHERE pass_id=NEW.pass_id;
 END;
 
 CREATE TABLE IF NOT EXISTS ticket_scans (
@@ -240,7 +274,12 @@ def install_scanner_triggers(conn):
 
 def migrate(db_path: str = DB_PATH):
     with closing(get_connection(db_path)) as conn, conn:
-        conn.executescript(SCHEMA_SQL)
+        # Replace legacy triggers that discarded prepared faces on the first ID link.
+        conn.executescript("""
+            BEGIN IMMEDIATE;
+            DROP TRIGGER IF EXISTS invalidate_precheck_document;
+            DROP TRIGGER IF EXISTS discard_document_job;
+        """ + SCHEMA_SQL + "COMMIT;")
         conn.execute("BEGIN IMMEDIATE")
         columns = {row["name"] for row in conn.execute("PRAGMA table_info(tickets)")}
         install_scanner_triggers(conn)

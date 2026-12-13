@@ -36,7 +36,12 @@ internal data class BandBinding(val uid: String, val passId: String, val payload
 
 internal class BandProblem(message: String) : Exception(message)
 
-internal data class RepairBinding(val uid: String, val passId: String, val payload: String) {
+internal data class RepairBinding(
+    val uid: String,
+    val passId: String,
+    val payload: String,
+    val staged: Boolean = false
+) {
     fun raw() = RawBand.decode(uid, Base64.decode(payload, Base64.NO_WRAP))
 }
 
@@ -47,8 +52,36 @@ internal fun BindResult.rawBand(uid: String, pass: String): RawBand {
     return raw
 }
 
+private fun stagedBinding(server: String, uid: String): RepairBinding? {
+    if (!server.startsWith("https://")) return null
+    gateJson("$server/api/face-jobs/stage", JSONObject().put("wristband_uid", uid)).use { response ->
+        if (response.code in listOf(403, 404, 405)) return null
+        if (!response.isSuccessful) throw BandProblem("Cannot check queued encodings. Inspect again.")
+        val json = JSONObject(response.body?.string().orEmpty())
+        if (!json.has("nfc_payload")) return null
+        val binding = RepairBinding(uid, json.getString("pass_id"), json.getString("nfc_payload"), true)
+        val raw = binding.raw()
+        require(json.getString("wristband_uid").equals(uid, true) && raw.face != null &&
+            raw.passId == binding.passId && raw.digest == json.getString("band_digest"))
+        return binding
+    }
+}
+
+private fun confirmFaceSync(server: String, binding: RepairBinding, report: BandReport): BandReport {
+    if (!binding.staged || !report.verified) return report
+    val confirmed = runCatching {
+        val body = JSONObject().put("wristband_uid", binding.uid).put("band_digest", binding.raw().digest)
+        gateJson("$server/api/face-jobs/confirm", body).use {
+            it.isSuccessful && JSONObject(it.body?.string().orEmpty()).optBoolean("confirmed")
+        }
+    }.getOrDefault(false)
+    return if (confirmed) BandReport("Face synced and wristband verified.", verified = true)
+    else BandReport("Band written. Server confirmation pending. Inspect this band again before use.")
+}
+
 internal fun getRepairBinding(server: String, uid: String): RepairBinding {
     try {
+        stagedBinding(server, uid)?.let { return it }
         gateJson("$server/api/band/raw-repair", JSONObject().put("format", 2).put("wristband_uid", uid)).use { response ->
             val json = JSONObject(response.body?.string().orEmpty())
             when (response.code) {
@@ -198,7 +231,11 @@ internal fun planRepair(binding: RepairBinding, message: NdefMessage?, capacity:
         profileMessage(target, binding.uid, visits, extras)
     } else rewriteMessage(records, target, binding.uid, visits, extras)
     val used = updated.byteArrayLength
-    val face = if (target.face != null) "Restore encrypted face" else "No server face enrollment"
+    val face = when {
+        binding.staged -> "Sync queued face encoding"
+        target.face != null -> "Restore encrypted face"
+        else -> "No server face enrollment"
+    }
     if (updated == message) {
         return BandReport("RAW v2 matches the server. " + if (writable) "No repair needed." else "Read-only band.", verified = true)
     }
@@ -241,7 +278,7 @@ internal fun serviceBand(tag: Tag, server: String, approved: RepairPlan?, active
         }
         return BandReport("Lift the band, choose Inspect again and tap the same band to verify the ticket.")
     }
-    return ndef.use {
+    val outcome = ndef.use {
         it.connect()
         val current = it.ndefMessage
         val report = planRepair(binding, current, it.maxSize, it.isWritable)
@@ -256,6 +293,7 @@ internal fun serviceBand(tag: Tag, server: String, approved: RepairPlan?, active
         BandReport("RAW v2 restored and verified. Visits and extra fields preserved.\n" +
             localBandStatus(uid, approved.replacement), verified = true)
     }
+    return confirmFaceSync(server, binding, outcome)
 }
 
 internal fun emptyNdefMessage(): NdefMessage =
