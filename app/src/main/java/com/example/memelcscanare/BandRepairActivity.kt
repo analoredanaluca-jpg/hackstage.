@@ -1,8 +1,5 @@
 package com.example.memelcscanare
 
-import androidx.navigationevent.NavigationEventInfo
-import androidx.navigationevent.compose.NavigationBackHandler
-import androidx.navigationevent.compose.rememberNavigationEventState
 import android.nfc.FormatException
 import android.nfc.NfcAdapter
 import android.nfc.Tag
@@ -13,20 +10,20 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Build
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.lifecycleScope
+import androidx.navigationevent.NavigationEventInfo
+import androidx.navigationevent.compose.NavigationBackHandler
+import androidx.navigationevent.compose.rememberNavigationEventState
 import com.example.scannermemelc.DEFAULT_SERVER
-import com.example.scannermemelc.ui.theme.ScanGreen
+import com.example.scannermemelc.GateHeader
+import com.example.scannermemelc.ToolColumn
 import com.example.scannermemelc.ui.theme.GateButton
+import com.example.scannermemelc.ui.theme.ScanGreen
 import com.example.scannermemelc.ui.theme.ScannerMemelcTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -83,17 +80,13 @@ class BandRepairActivity : ComponentActivity() {
                     )
                 }
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                    Column(Modifier.safeDrawingPadding().verticalScroll(rememberScrollState()).padding(20.dp),
-                        verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Icon(Icons.Default.Build, null, tint = MaterialTheme.colorScheme.primary)
-                            Text("Repair wristband", style = MaterialTheme.typography.headlineSmall)
-                        }
-                        Text("Inspect, restore, upgrade to RAW v2, or clear a card to 0 for reencoding. Inspection leaves the card and scan count unchanged.")
+                    ToolColumn {
+                        GateHeader("Repair wristband", enabled = !busy) { finish() }
+                        Text("Inspect the band first. You can review the pass before restoring it or upgrading to RAW v2.")
                         val result = report
                         val plan = result?.plan
                         Card(shape = RoundedCornerShape(20.dp),
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
                             Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                 if (details.isNotBlank()) Text(details, style = MaterialTheme.typography.bodyMedium)
                                 if (busy || waiting) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -103,7 +96,7 @@ class BandRepairActivity : ComponentActivity() {
                                     waiting && plan != null -> "Tap the same band again and hold it still to repair."
                                     waiting -> "Tap one wristband to inspect it."
                                     result != null -> result.detail
-                                    else -> "NFC paused. Choose Inspect or Clear & format to 0 to start."
+                                    else -> "Inspection leaves the card and scan count unchanged."
                                 }, color = if (result?.verified == true) ScanGreen else MaterialTheme.colorScheme.onSurface)
                                 if (plan != null && !waiting && !busy) {
                                     Text("Pass ${plan.binding.passId}", style = MaterialTheme.typography.titleMedium)
@@ -121,9 +114,19 @@ class BandRepairActivity : ComponentActivity() {
                                     Text("Confirm repair")
                                 }
                             }
-                            OutlinedButton(onClick = { arm(null) }, modifier = Modifier.fillMaxWidth()) {
-                                Text(if (result == null) "Inspect" else "Inspect again")
+                            if (plan == null) {
+                                GateButton(onClick = { arm(null) }, modifier = Modifier.fillMaxWidth()) {
+                                    Text(if (result == null) "Inspect" else "Inspect again")
+                                }
+                            } else {
+                                OutlinedButton(onClick = { arm(null) }, modifier = Modifier.fillMaxWidth()) {
+                                    Text("Inspect again")
+                                }
                             }
+                            HorizontalDivider(Modifier.padding(vertical = 8.dp))
+                            Text("Reset for reuse", style = MaterialTheme.typography.titleMedium)
+                            Text("Clearing erases the entire card and removes its active server binding.",
+                                style = MaterialTheme.typography.bodyMedium)
                             OutlinedButton(
                                 onClick = { confirmClear = true },
                                 modifier = Modifier.fillMaxWidth(),
@@ -131,9 +134,10 @@ class BandRepairActivity : ComponentActivity() {
                             ) {
                                 Text("Clear & format to 0")
                             }
-                        }
-                        TextButton(onClick = { finish() }, modifier = Modifier.fillMaxWidth(), enabled = !busy) {
-                            Text(if (waiting) "Cancel" else "Back to check-in")
+                        } else if (waiting) {
+                            OutlinedButton(onClick = { stopReader(); standby.enter() }, modifier = Modifier.fillMaxWidth()) {
+                                Text("Cancel")
+                            }
                         }
                     }
                 }

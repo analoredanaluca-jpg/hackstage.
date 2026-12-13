@@ -31,17 +31,6 @@ import kotlinx.coroutines.withContext
 internal enum class ScannerDialog { Manual, Settings }
 
 @Composable
-internal fun SettingsButton(modifier: Modifier, onClick: () -> Unit) {
-    val colors = MaterialTheme.colorScheme
-    IconButton(onClick, modifier.size(48.dp)) {
-        Box(Modifier.size(38.dp).background(colors.surface, CircleShape), contentAlignment = Alignment.Center) {
-            Icon(painterResource(R.drawable.ic_settings), stringResource(R.string.server),
-                Modifier.size(21.dp), tint = colors.primary)
-        }
-    }
-}
-
-@Composable
 internal fun ManualButton(onClick: () -> Unit) {
     OutlinedButton(
         onClick = onClick,
@@ -58,20 +47,17 @@ internal fun ManualButton(onClick: () -> Unit) {
 @Composable
 internal fun ScannerControls(
     mode: ScannerDialog,
-    server: String,
-    cachePaused: Boolean,
-    clearing: Boolean,
-    clearFailed: Boolean,
-    onCacheAction: () -> Unit,
+    server: String = DEFAULT_SERVER,
     onDismiss: () -> Unit,
-    onSave: (String) -> Unit,
-    onQuery: (String) -> Unit,
-    showCache: Boolean = true,
+    onSubmit: (String) -> Unit,
     initialVersion: ServerVersionCheck? = null
 ) {
     val settings = mode == ScannerDialog.Settings
-    var confirmClear by remember { mutableStateOf(false) }
-    var value by remember { mutableStateOf(if (settings) server else "") }
+    var value by if (settings) {
+        androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(server) }
+    } else {
+        remember { mutableStateOf("") }
+    }
     val raw = value.trim().trimEnd('/')
     val input = when {
         !settings -> value.trim()
@@ -82,14 +68,14 @@ internal fun ScannerControls(
     val valid = if (settings) validServer(input) else input.length in 1..128
     val scope = rememberCoroutineScope()
     var health by remember(input) { mutableStateOf<Int?>(null) }
-    var versionCheck by remember(input, initialVersion) {
-        mutableStateOf(if (input == server) initialVersion else null)
+    var versionCheck by remember(input) {
+        mutableStateOf<ServerVersionCheck?>(null)
     }
     val colors = MaterialTheme.colorScheme
     val focus = remember { FocusRequester() }
     fun submit() {
-        if (!valid || clearing) return
-        if (settings) onSave(input) else onQuery(input)
+        if (!valid) return
+        onSubmit(input)
         onDismiss()
     }
 
@@ -118,6 +104,13 @@ internal fun ScannerControls(
                 Spacer(Modifier.height(8.dp))
                 OutlinedTextField(
                     value = value, onValueChange = { value = it }, singleLine = true,
+                    isError = value.isNotBlank() && !valid,
+                    supportingText = when {
+                        settings && !valid -> ({ Text("Introdu o adresă fără cale, cu port opțional.") })
+                        settings && input != value -> ({ Text(input) })
+                        !settings && input.length > 128 -> ({ Text("Maximum 128 de caractere") })
+                        else -> null
+                    },
                     modifier = Modifier.fillMaxWidth().focusRequester(focus),
                     shape = RoundedCornerShape(14.dp),
                     placeholder = { Text(if (settings) DEFAULT_SERVER else "PASS-0001") },
@@ -178,7 +171,7 @@ internal fun ScannerControls(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = colors.onSurfaceVariant
                             )
-                            val check = versionCheck
+                            val check = versionCheck ?: initialVersion?.takeIf { input == server && health == null }
                             if (check != null) {
                                 check.info?.let { info ->
                                     val gatewayText = if (info.viaGateway && !info.gatewayVersion.isNullOrBlank()) {
@@ -214,47 +207,17 @@ internal fun ScannerControls(
                         }
                     }
                 }
-                if (settings && showCache) {
-                    HorizontalDivider(Modifier.padding(vertical = 14.dp), color = colors.surfaceVariant)
-                    if (clearFailed) Text(stringResource(R.string.clear_failed), color = colors.error)
-                    if (cachePaused) Text(stringResource(R.string.cache_cleared),
-                        style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
-                    TextButton(
-                        onClick = { if (cachePaused) onCacheAction() else confirmClear = true },
-                        enabled = !clearing,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(stringResource(if (cachePaused) R.string.cache_resume else R.string.clear_cache),
-                            color = if (cachePaused) colors.primary else colors.error)
-                    }
-                }
                 Spacer(Modifier.height(22.dp))
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     TextButton(onClick = onDismiss, modifier = Modifier.weight(1f)) {
                         Text(stringResource(R.string.cancel), color = colors.onSurfaceVariant)
                     }
-                    Button(onClick = ::submit, enabled = valid && !clearing, shape = RoundedCornerShape(14.dp),
+                    Button(onClick = ::submit, enabled = valid, shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.weight(1.3f).heightIn(min = 48.dp)) {
                         Text(stringResource(if (settings) R.string.save else R.string.check))
                     }
                 }
             }
         }
-    }
-    if (confirmClear) {
-        AlertDialog(
-            onDismissRequest = { confirmClear = false },
-            containerColor = colors.surface,
-            title = { Text(stringResource(R.string.clear_cache)) },
-            text = { Text(stringResource(R.string.clear_message)) },
-            confirmButton = {
-                TextButton(onClick = { confirmClear = false; onCacheAction() }) {
-                    Text(stringResource(R.string.clear_confirm), color = colors.error)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { confirmClear = false }) { Text(stringResource(R.string.cancel)) }
-            }
-        )
     }
 }

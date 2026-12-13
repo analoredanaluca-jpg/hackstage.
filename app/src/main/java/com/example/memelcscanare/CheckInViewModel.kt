@@ -192,7 +192,12 @@ class CheckInViewModel : ViewModel() {
             birthDate = "030412",
             expiryDate = "300515"
         )
-        onMrzCaptured(testMrz)
+        if (_uiState.value.state == CheckInState.IDLE) {
+            // Developer tools skipped the camera. Back should skip it too.
+            advance { it.copy(state = CheckInState.ID_CHIP_READ, mrzData = testMrz) }
+        } else {
+            onMrzCaptured(testMrz)
+        }
     }
 
     fun onCeiNfcSuccess(ceiResult: CeiReadResult) {

@@ -25,14 +25,14 @@ $uid = '04A1B2C3D4'
 Invoke-RestMethod "$base/api/band/$uid" -TimeoutSec 5 | Select-Object pass_id, tier, state, status
 ```
 
-The health check returns `{"ok":true,"api_version":"2.1.0"}`. `GET /api/version` returns `api_version`, `min_gate_version`, `raw_format`, `face_model`, `capabilities`, and `via_gateway` (plus `gateway_version` when served through `gate_proxy.py`). Gate displays its own version (`2.2.0`), the required server version (`>= 2.1.0`), and the detected server/gateway version in the header, sync dialog, and **Setări scanner**. Open `http://127.0.0.1:8000/docs` for the live Swagger interface.
+The health check returns `{"ok":true,"api_version":"2.1.0"}`. `GET /api/version` returns `api_version`, `min_gate_version`, `raw_format`, `face_model`, `capabilities`, and `via_gateway` (plus `gateway_version` when served through `gate_proxy.py`). Gate displays its own version (`2.2.0`), the required server version (`>= 2.1.0`), and the detected server/gateway version in **Developer tools**, the sync dialog and **Server settings**. Open `http://127.0.0.1:8000/docs` for the live Swagger interface.
 
 ## Change the server on the phone
 
-1. Open **Setări scanner** and edit **Adresă API**. A bare IP uses HTTP and port 8000. An explicit URL must include the port if it differs from the protocol default. Omit endpoint paths, credentials and query parameters.
+1. Open **Tools → Server settings** and edit **Adresă API**. A bare IP uses HTTP and port 8000. An explicit URL must include the port if it differs from the protocol default. Omit endpoint paths, credentials and query parameters.
 2. Tap **Testează conexiunea**. This sends `GET /health` and `GET /api/version` to the edited address and checks server/gateway compatibility.
 3. Tap **Salvează** to persist the address. Testing alone does not save it. **Adresă implicită** restores the default in the editor.
-4. Open **Cod manual**, enter `PASS-0001` and tap **Verifică** to test without an NFC tag.
+4. In **Wristband scanner**, open **Cod manual**, enter `PASS-0001` and tap **Verifică** to test without an NFC tag.
 
 The saved address in Android SharedPreferences (file `scanner`, key `server`) takes precedence over `DEFAULT_SERVER`. Changing the code default does not replace a saved address.
 
@@ -50,7 +50,7 @@ Request `GET /api/tickets?since=0` for the first snapshot. Pass the returned opa
 
 [TicketCache.kt](app/src/main/java/com/example/scannermemelc/TicketCache.kt) indexes the merged ticket snapshot by pass ID, ticket code, CEI reference and physical wristband UID. The v2 snapshot also stores the server’s `band_digest` on band entries. RAW scans must match the hardware UID, pass and signed prefix digest. Older snapshots still serve legacy reads while a missing or stale digest causes a live lookup. The app stores lookup keys, display fields and decisions in a compressed ZIP file under the private Android no-backup directory. Each lookup reads the compressed bucket for the requested key. A temporary file replaces the previous snapshot only after a complete refresh. The snapshot survives app restarts and is ignored if the configured server differs from the one in the file. Compression does not provide encryption.
 
-Open the gear and select **Șterge cache-ul de bilete** to delete the local snapshot after confirmation. This leaves the server and settings untouched. Direct server lookups stay available. Automatic downloads pause until **Reia sincronizarea**, a server change or app restart.
+Open **Tools → Ticket cache & sync** from check-in or scanning and select **Șterge cache-ul de bilete** to delete the local snapshot after confirmation. This leaves the server and settings untouched. Direct server lookups stay available. Automatic downloads pause until **Reia sincronizarea**, a server change or app restart.
 
 The scanner checks GET /health roughly every five seconds while visible. If the default route fails, it probes the same HTTPS host through available Wi-Fi and Ethernet interfaces. A successful alternative carries scanner traffic until it fails or disconnects. A separate task refreshes tickets on foreground entry, Wi-Fi or Ethernet availability, server recovery and every 60 seconds. Scheduled downloads yield to an active lookup. A cache miss immediately contacts the server even when health is unknown or offline and a download is running. Transient network or server failures trigger up to three automatic retries of that scan. Reconnection can wake a waiting retry immediately. A definitive denial or 404 is not retried. This also covers a phone hosting a hotspot. A failed refresh retains the last complete snapshot and retries after 15 seconds. Refunds or new check-ins may be missing until the next successful refresh.
 
@@ -149,7 +149,7 @@ Gate and QuestsApp compile [the same codec](shared/RawBand.kt). The **last** NDE
 
 Use **Brand scans** with a provisioned sponsor bit. Each stamp checks the active binding via snapshot or API, sets the bit and verifies the new card. Stamps remain local to the band. Repair combines stored and on-card visit bits and never clears a valid stamp. Freeze the sponsor mapping while bands circulate.
 
-Upgrade old cards through **Repair wristband** before editing or stamping. Repair confirms the physical UID, pass and original records on the second tap. It preserves profile, points and other supported records. Never overwrite unreadable user data to force migration.
+Upgrade old cards through **Tools → Repair wristband** before editing or stamping. Repair confirms the physical UID, pass and original records on the second tap. It preserves profile, points and other supported records. Never overwrite unreadable user data to force migration.
 
 
 ## Document-first check-in

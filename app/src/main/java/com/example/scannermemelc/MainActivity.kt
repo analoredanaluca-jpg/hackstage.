@@ -1,5 +1,6 @@
 ﻿package com.example.scannermemelc
 
+import android.content.Context
 import android.content.Intent
 import android.media.AudioManager
 import android.media.ToneGenerator
@@ -14,59 +15,68 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.os.VibrationAttributes
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.ui.draw.clip
-import com.example.scannermemelc.ui.theme.ScanGreen
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
-import java.util.Locale
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.setValue
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.painter.BitmapPainter
-import com.example.memelcscanare.loadPhotos
-import com.example.memelcscanare.NfcStandby
-import com.example.memelcscanare.ArcFace
-import com.example.memelcscanare.FaceCheck
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.lifecycleScope
+import com.example.memelcscanare.ArcFace
+import com.example.memelcscanare.BandRepairActivity
+import com.example.memelcscanare.FaceCheck
+import com.example.memelcscanare.NfcStandby
+import com.example.memelcscanare.loadPhotos
+import com.example.scannermemelc.ui.theme.GateButton
+import com.example.scannermemelc.ui.theme.ScanGreen
+import com.example.scannermemelc.ui.theme.ScannerMemelcTheme
+import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.delay
-import android.os.SystemClock
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import com.example.scannermemelc.ui.theme.GateButton
-import com.example.scannermemelc.ui.theme.ScannerMemelcTheme
+import kotlinx.coroutines.withTimeoutOrNull
 
 private val sampleTicket = TicketHolder("Mihail Eminovici", "PASS-0001", "Standard (demo)")
 
@@ -102,7 +112,19 @@ private const val readerFlags = NfcAdapter.FLAG_READER_NFC_A or
     NfcAdapter.FLAG_READER_NFC_B or NfcAdapter.FLAG_READER_NFC_F or
     NfcAdapter.FLAG_READER_NFC_V or NfcAdapter.FLAG_READER_NFC_BARCODE
 
+private enum class ScannerPage { Scan, Tools, Cache }
+
 class MainActivity : ComponentActivity() {
+    companion object {
+        private const val CACHE_ONLY = "cacheOnly"
+
+        fun cacheIntent(context: Context) =
+            Intent(context, MainActivity::class.java).putExtra(CACHE_ONLY, true)
+    }
+
+    private val cacheOnly by lazy { intent.getBooleanExtra(CACHE_ONLY, false) }
+    private var refreshing by mutableStateOf(false)
+
     private val networkPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) startSync()
     }
@@ -125,7 +147,6 @@ class MainActivity : ComponentActivity() {
     private var counts by mutableStateOf<ResultCard?>(null)
     private var confirmed by mutableStateOf<ScanDirection?>(null)
     private val ticket = mutableStateOf<TicketHolder?>(null)
-    private val preferences by lazy { getSharedPreferences("scanner", MODE_PRIVATE) }
     private var currentLookup: Job? = null
     private var syncJob: Job? = null
     private var syncFailed by mutableStateOf(false)
@@ -145,9 +166,18 @@ class MainActivity : ComponentActivity() {
     private var lastSync by mutableStateOf(0L)
     private var queued by mutableStateOf(false)
     private val checkNow = Channel<Unit>(Channel.CONFLATED)
-    private var cachePaused by mutableStateOf(false)
     private var clearing by mutableStateOf(false)
     private var clearFailed by mutableStateOf(false)
+
+    private fun refresh() {
+        serverVersion = null
+        val source = api
+        lifecycleScope.launch {
+            withContext(Dispatchers.IO) { source.retryRejected() }
+            checkNow.trySend(Unit)
+            refreshRequests.trySend(Unit)
+        }
+    }
 
     private fun changeCache() {
         if (clearing) return
@@ -159,6 +189,7 @@ class MainActivity : ComponentActivity() {
             return
         }
         syncJob?.cancel()
+        refreshing = false
         clearing = true
         val source = api
         lifecycleScope.launch {
@@ -216,6 +247,7 @@ class MainActivity : ComponentActivity() {
         lastSync = 0L
         cachedCount = null
         syncFailed = false
+        refreshing = false
         online = null
         serverVersion = null
         syncJob = lifecycleScope.launch {
@@ -258,7 +290,9 @@ class MainActivity : ComponentActivity() {
                 delay(500L)
                 refreshRequests.tryReceive()
                 currentLookup?.join()
+                refreshing = true
                 val ok = withContext(Dispatchers.IO) { source.sync() }
+                refreshing = false
                 cachedCount = withContext(Dispatchers.IO) { source.ticketCount }
                 if (ok) lastSync = withContext(Dispatchers.IO) { source.lastSync }
                 syncFailed = !ok
@@ -371,7 +405,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private val quiet by lazy { NfcStandby(this) }
-    private var firstOpen = true
+    private var firstOpen = false
     private val pauseAfterWait = Runnable {
         pauseScanning()
         if (brandOpen) {
@@ -496,7 +530,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (Build.VERSION.SDK_INT >= 37 && savedInstanceState == null &&
+        firstOpen = !cacheOnly && savedInstanceState == null
+        if (!cacheOnly && Build.VERSION.SDK_INT >= 37 && savedInstanceState == null &&
             checkSelfPermission(android.Manifest.permission.ACCESS_LOCAL_NETWORK) !=
                 android.content.pm.PackageManager.PERMISSION_GRANTED
         ) {
@@ -506,6 +541,51 @@ class MainActivity : ComponentActivity() {
         setContent {
             ScannerMemelcTheme {
                 val scan = status.value
+                var page by rememberSaveable {
+                    mutableStateOf(if (cacheOnly) ScannerPage.Cache else ScannerPage.Scan)
+                }
+                var server by remember { mutableStateOf(scannerServer) }
+                val openRepair = {
+                    resetTicket()
+                    startActivity(Intent(this@MainActivity, BandRepairActivity::class.java))
+                }
+                if (page == ScannerPage.Tools) {
+                    DeveloperTools(
+                        server = server,
+                        version = serverVersion,
+                        onSave = {
+                            saveScannerServer(it)
+                            server = it
+                            startSync()
+                        },
+                        onCache = { page = ScannerPage.Cache },
+                        onRepair = openRepair,
+                        onBack = { page = ScannerPage.Scan }
+                    )
+                    return@ScannerMemelcTheme
+                }
+                val syncLabel = when (online) {
+                    true -> "Online · "
+                    false -> "Offline · "
+                    null -> ""
+                } + when {
+                    cachePaused -> stringResource(R.string.cache_paused)
+                    online == false && cachedCount != null -> stringResource(R.string.sync_ok, cachedCount!!)
+                    syncFailed -> stringResource(R.string.sync_failure, cachedCount ?: 0)
+                    cachedCount == null -> stringResource(R.string.sync_loading)
+                    else -> stringResource(R.string.sync_ok, cachedCount ?: 0)
+                }
+                val syncTime = lastSync.takeIf { cachedCount != null && it > 0 }
+                if (page == ScannerPage.Cache) {
+                    CacheScreen(
+                        paused = cachePaused, clearing = clearing, clearFailed = clearFailed,
+                        refreshing = refreshing, onCacheAction = ::changeCache, onRefresh = ::refresh,
+                        onBack = { if (cacheOnly) finish() else page = ScannerPage.Tools }
+                    ) {
+                        SyncDetails(syncLabel, syncTime, pending, rejected, serverVersion)
+                    }
+                    return@ScannerMemelcTheme
+                }
                 if (brandOpen) {
                     var input by remember { mutableStateOf("") }
                     val bit = input.toIntOrNull()?.takeIf { it in 0..62 }
@@ -560,44 +640,39 @@ class MainActivity : ComponentActivity() {
                     queued = queued,
                     rejected = rejected,
                     pending = pending,
-                    lastSync = lastSync.takeIf { cachedCount != null && it > 0 },
-                    onRefresh = {
-                        serverVersion = null
-                        val source = api
-                        lifecycleScope.launch {
-                            withContext(Dispatchers.IO) { source.retryRejected() }
-                            checkNow.trySend(Unit)
-                            refreshRequests.trySend(Unit)
+                    lastSync = syncTime,
+                    onRefresh = ::refresh,
+                    syncLabel = syncLabel,
+                    syncSummary = when {
+                        cachePaused -> when (online) {
+                            true -> "Online · Cache oprit"
+                            false -> "Offline · Cache oprit"
+                            null -> "Cache oprit"
                         }
-                    },
-                    syncLabel = when (online) {
-                        true -> "Online · "
-                        false -> "Offline · "
-                        null -> ""
-                    } + when {
-                        cachePaused -> stringResource(R.string.cache_paused)
-                        online == false && cachedCount != null -> stringResource(R.string.sync_ok, cachedCount!!)
-                        syncFailed -> stringResource(R.string.sync_failure, cachedCount ?: 0)
-                        cachedCount == null -> stringResource(R.string.sync_loading)
-                        else -> stringResource(R.string.sync_ok, cachedCount ?: 0)
+                        online == false -> "Offline · ${cachedCount ?: 0} bilete"
+                        syncFailed -> "Sincronizare eșuată"
+                        cachedCount != null -> (if (online == true) "Online · " else "") + "$cachedCount bilete"
+                        else -> "Sincronizare…"
                     },
                     syncFailed = syncFailed && (online != false || cachedCount == null),
                     serverVersion = serverVersion,
-                    cachePaused = cachePaused,
-                    clearing = clearing,
-                    clearFailed = clearFailed,
-                    onCacheAction = ::changeCache,
-                    initialServer = preferences.getString("server", null) ?: DEFAULT_SERVER,
-                    onSave = {
-                        resetTicket()
-                        if (api.server != it) cachePaused = false
-                        preferences.edit().putString("server", it).apply()
-                        startSync()
-                    },
+                    onTools = { resetTicket(); page = ScannerPage.Tools },
+                    onBack = { finish() },
+                    onRepair = openRepair,
                     onQuery = { lookup(Lookup(query = it)) },
                     status = scan,
                     onPauseScanner = ::resetTicket,
-                    onNextTicket = { armReader() }
+                    onNextTicket = {
+                        if (scan == ScanStatus.Disabled && adapter?.isEnabled == false) {
+                            try {
+                                startActivity(Intent(android.provider.Settings.ACTION_NFC_SETTINGS))
+                            } catch (_: android.content.ActivityNotFoundException) {
+                                startActivity(Intent(android.provider.Settings.ACTION_SETTINGS))
+                            }
+                        } else {
+                            armReader()
+                        }
+                    }
                 )
             }
         }
@@ -613,6 +688,7 @@ fun TicketScreen(
     faceVerified: Boolean? = null,
     faceScore: Double? = null,
     syncLabel: String = "",
+    syncSummary: String = syncLabel,
     rejected: Int = 0,
     pending: Int = 0,
     queued: Boolean = false,
@@ -620,12 +696,9 @@ fun TicketScreen(
     onRefresh: () -> Unit = {},
     syncFailed: Boolean = false,
     serverVersion: ServerVersionCheck? = null,
-    cachePaused: Boolean = false,
-    clearing: Boolean = false,
-    clearFailed: Boolean = false,
-    onCacheAction: () -> Unit = {},
-    initialServer: String = DEFAULT_SERVER,
-    onSave: (String) -> Unit = {},
+    onTools: () -> Unit = {},
+    onBack: () -> Unit = {},
+    onRepair: () -> Unit = {},
     onQuery: (String) -> Unit = {},
     photo: Painter? = null,
     onBrand: () -> Unit = {},
@@ -637,13 +710,9 @@ fun TicketScreen(
     counting: Boolean = false,
     status: ScanStatus = ScanStatus.Waiting
 ) {
-    var dialog by remember { mutableStateOf<ScannerDialog?>(null) }
-    var server by remember(initialServer) { mutableStateOf(initialServer) }
-    dialog?.let { mode ->
-        ScannerControls(mode, server, cachePaused, clearing, clearFailed, onCacheAction,
-            onDismiss = { dialog = null },
-            onSave = { server = it; onSave(it) }, onQuery = onQuery,
-            initialVersion = serverVersion)
+    var manual by remember { mutableStateOf(false) }
+    if (manual) {
+        ScannerControls(ScannerDialog.Manual, onDismiss = { manual = false }, onSubmit = onQuery)
     }
     val colors = MaterialTheme.colorScheme
     var syncOpen by remember { mutableStateOf(false) }
@@ -652,21 +721,8 @@ fun TicketScreen(
             onDismissRequest = { syncOpen = false },
             title = { Text("Sincronizare") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(syncLabel)
-                    lastSync?.let { Text(java.text.DateFormat.getDateTimeInstance().format(java.util.Date(it))) }
-                    Text("În așteptare: $pending · Respinse: $rejected")
-                    androidx.compose.material3.HorizontalDivider(Modifier.padding(vertical = 4.dp))
-                    Text("Gate v${GateAppVersion.appVersion} · Server necesar >= v${GateAppVersion.requiredServerVersion}")
-                    val check = serverVersion
-                    Text(
-                        check?.detail ?: "Versiune server: indisponibilă",
-                        color = when {
-                            check == null -> colors.onSurfaceVariant
-                            check.isCompatible -> ScanGreen
-                            else -> colors.error
-                        }
-                    )
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    SyncDetails(syncLabel, lastSync, pending, rejected, serverVersion)
                 }
             },
             confirmButton = {
@@ -684,6 +740,8 @@ fun TicketScreen(
         val short = maxHeight < 400.dp
         val compact = maxHeight < 540.dp
         val active = holder != null && status == ScanStatus.Active
+        val manualOnly = status == ScanStatus.Unavailable
+        val openManual = { onPauseScanner(); manual = true }
         Column(
             Modifier.widthIn(max = 620.dp).fillMaxSize().padding(vertical = if (short) 2.dp else 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -691,38 +749,47 @@ fun TicketScreen(
         ) {
             if (!short || holder == null) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    androidx.compose.material3.TextButton(
-                        onClick = { syncOpen = true }, modifier = Modifier.weight(1f)
-                    ) {
-                        val mismatch = serverVersion?.isCompatible == false
-                        Text((if (pending + rejected > 0) "↑ $pending · ! $rejected   " else "") + syncLabel,
-                            color = if (syncFailed || rejected > 0 || mismatch) colors.error else colors.primary,
-                            maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                    IconButton(onClick = onBack, enabled = !counting) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back to check-in")
                     }
-                    SettingsButton(Modifier) { onPauseScanner(); dialog = ScannerDialog.Settings }
+                    TextButton(
+                        onClick = {
+                            if (status == ScanStatus.Waiting) onPauseScanner()
+                            syncOpen = true
+                        },
+                        modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(horizontal = 4.dp)
+                    ) {
+                        Icon(Icons.Default.Sync, "Sincronizare", Modifier.size(18.dp))
+                        Spacer(Modifier.size(6.dp))
+                        val mismatch = serverVersion?.isCompatible == false
+                        Text((if (pending + rejected > 0) "↑ $pending · ! $rejected   " else "") + syncSummary,
+                            color = if (syncFailed || rejected > 0 || mismatch) colors.error else colors.primary,
+                            maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                    }
+                    ToolsButton(onClick = onTools, enabled = !counting)
                 }
             }
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                 if (holder == null) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Column(
+                        Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 4.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
                         if (!short) {
                             Icon(painterResource(R.drawable.ic_nfc), null,
-                                Modifier.size(if (compact) 48.dp else 80.dp), tint = status.tint)
+                                Modifier.size(if (compact) 72.dp else 112.dp)
+                                    .background(colors.primaryContainer, androidx.compose.foundation.shape.CircleShape)
+                                    .padding(if (compact) 16.dp else 24.dp), tint = colors.onPrimaryContainer)
                             Text(stringResource(R.string.scan_ticket), style = MaterialTheme.typography.titleLarge)
                         }
-                        Text(stringResource(status.description), color = status.tint)
-                        if (!short) {
-                            val check = serverVersion
-                            Text(
-                                text = if (check != null) {
-                                    "Gate v${GateAppVersion.appVersion} · ${check.summary}"
-                                } else {
-                                    "Gate v${GateAppVersion.appVersion} · Server >= v${GateAppVersion.requiredServerVersion}"
-                                },
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (check?.isCompatible == false) colors.error else colors.onSurfaceVariant,
-                                modifier = Modifier.padding(top = 6.dp)
-                            )
+                        Text(stringResource(status.description), color = status.tint, textAlign = TextAlign.Center)
+                        if (status == ScanStatus.DamagedBand) {
+                            OutlinedButton(onClick = onRepair) { Text("Repair wristband") }
+                        }
+                        if (serverVersion?.isCompatible == false) {
+                            Text(serverVersion.summary, style = MaterialTheme.typography.labelMedium, color = colors.error)
                         }
                     }
                 } else {
@@ -754,8 +821,9 @@ fun TicketScreen(
             }
             if (holder == null) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = onBrand) { Text("Brand scans") }
-                    Box(Modifier.weight(1f)) { ManualButton { onPauseScanner(); dialog = ScannerDialog.Manual } }
+                    OutlinedButton(onClick = onBrand, modifier = Modifier.weight(1f).heightIn(min = 50.dp),
+                        shape = RoundedCornerShape(16.dp)) { Text("Brand scans") }
+                    if (!manualOnly) Box(Modifier.weight(1f)) { ManualButton(openManual) }
                 }
             }
             if (active) {
@@ -816,12 +884,18 @@ fun TicketScreen(
                     }
                 }
                 GateButton(
-                    onClick = if (status == ScanStatus.Waiting) onPauseScanner else onNextTicket,
+                    onClick = when {
+                        manualOnly -> openManual
+                        status == ScanStatus.Waiting -> onPauseScanner
+                        else -> onNextTicket
+                    },
                     enabled = !counting, modifier = Modifier.weight(1f).heightIn(min = 48.dp)
                 ) {
                     Text(stringResource(when (status) {
                         ScanStatus.Waiting -> R.string.pause_scanner
                         ScanStatus.Paused -> R.string.start_scanner
+                        ScanStatus.Disabled -> R.string.nfc_settings
+                        ScanStatus.Unavailable -> R.string.manual
                         else -> R.string.next_ticket
                     }))
                 }

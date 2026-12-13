@@ -1,16 +1,12 @@
 package com.example.memelcscanare
 
-import androidx.navigationevent.NavigationEventInfo
-import androidx.navigationevent.compose.NavigationBackHandler
-import androidx.navigationevent.compose.rememberNavigationEventState
 import android.Manifest
-import kotlinx.coroutines.awaitCancellation
-import kotlinx.coroutines.delay
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.repeatOnLifecycle
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -19,6 +15,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -28,7 +25,16 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.repeatOnLifecycle
+import androidx.navigationevent.NavigationEventInfo
+import androidx.navigationevent.compose.NavigationBackHandler
+import androidx.navigationevent.compose.rememberNavigationEventState
+import com.example.scannermemelc.saveScannerServer
 import com.example.scannermemelc.ui.theme.ScannerMemelcTheme
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.delay
 
 internal enum class ChipAttempt {
     FIRST, RECONNECT, PAUSED;
@@ -86,41 +92,34 @@ class MainActivity : ComponentActivity() {
                     isBackEnabled = uiState.state != CheckInState.IDLE,
                     onBackCompleted = { leaveStep(false) }
                 )
-                var hasCameraPermission by remember {
-                    mutableStateOf(
-                        ContextCompat.checkSelfPermission(
-                            this,
-                            Manifest.permission.CAMERA
-                        ) == PackageManager.PERMISSION_GRANTED
-                    )
+                fun granted(permission: String) =
+                    ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED
+
+                fun openAppSettings() {
+                    startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
                 }
 
-                var hasLocalNetworkPermission by remember {
-                    mutableStateOf(
-                        if (Build.VERSION.SDK_INT >= 37) {
-                            ContextCompat.checkSelfPermission(
-                                this,
-                                Manifest.permission.ACCESS_LOCAL_NETWORK
-                            ) == PackageManager.PERMISSION_GRANTED
-                        } else {
-                            true
-                        }
-                    )
+                fun networkAllowed() = Build.VERSION.SDK_INT < 37 || granted(Manifest.permission.ACCESS_LOCAL_NETWORK)
+                var hasCameraPermission by remember { mutableStateOf(granted(Manifest.permission.CAMERA)) }
+                var hasLocalNetworkPermission by remember { mutableStateOf(networkAllowed()) }
+                var cameraDenied by remember { mutableStateOf(false) }
+                LifecycleResumeEffect(Unit) {
+                    hasCameraPermission = granted(Manifest.permission.CAMERA)
+                    hasLocalNetworkPermission = networkAllowed()
+                    onPauseOrDispose { }
                 }
 
                 val permissionLauncher = rememberLauncherForActivityResult(
                     contract = ActivityResultContracts.RequestPermission()
                 ) { granted ->
                     hasCameraPermission = granted
+                    cameraDenied = !granted
                 }
 
                 val localNetworkPermissionLauncher = rememberLauncherForActivityResult(
                     contract = ActivityResultContracts.RequestPermission()
                 ) { granted ->
                     hasLocalNetworkPermission = granted
-                    if (granted) {
-                        viewModel.checkApiHealth()
-                    }
                 }
 
                 LaunchedEffect(Unit) {
@@ -226,34 +225,38 @@ class MainActivity : ComponentActivity() {
                         hasCameraPermission = hasCameraPermission,
                         hasLocalNetworkPermission = hasLocalNetworkPermission,
                         onRequestCameraPermission = {
-                            permissionLauncher.launch(Manifest.permission.CAMERA)
+                            if (cameraDenied && !shouldShowRequestPermissionRationale(Manifest.permission.CAMERA)) {
+                                openAppSettings()
+                            } else {
+                                permissionLauncher.launch(Manifest.permission.CAMERA)
+                            }
                         },
                         onRequestLocalNetworkPermission = {
                             if (Build.VERSION.SDK_INT >= 37) {
-                                localNetworkPermissionLauncher.launch(Manifest.permission.ACCESS_LOCAL_NETWORK)
+                                val permission = Manifest.permission.ACCESS_LOCAL_NETWORK
+                                // The initial prompt already ran when check-in opened.
+                                if (shouldShowRequestPermissionRationale(permission)) {
+                                    localNetworkPermissionLauncher.launch(permission)
+                                } else {
+                                    openAppSettings()
+                                }
                             }
                         },
-                        onApiBaseUrlChange = { value ->
-                            viewModel.updateApiBaseUrl(value)
-                            val server = value.trim().trimEnd('/')
-                            if (com.example.scannermemelc.validServer(server)) {
-                                settings.edit().putString("server", server).apply()
-                            }
+                        onApiBaseUrlChange = { server ->
+                            saveScannerServer(server)
+                            if (server != uiState.apiBaseUrl) viewModel.updateApiBaseUrl(server)
+                        },
+                        onOpenCache = {
+                            startActivity(com.example.scannermemelc.MainActivity.cacheIntent(this))
                         },
                         onRepair = {
                             viewModel.resetToIdle()
-                            startActivity(android.content.Intent(this, BandRepairActivity::class.java))
+                            startActivity(Intent(this, BandRepairActivity::class.java))
                         },
                         onOpenScanner = {
-                            startActivity(android.content.Intent(this, com.example.scannermemelc.MainActivity::class.java))
+                            startActivity(Intent(this, com.example.scannermemelc.MainActivity::class.java))
                         },
-                        onCheckHealth = {
-                            if (Build.VERSION.SDK_INT >= 37 && !hasLocalNetworkPermission) {
-                                localNetworkPermissionLauncher.launch(Manifest.permission.ACCESS_LOCAL_NETWORK)
-                            } else {
-                                viewModel.checkApiHealth()
-                            }
-                        },
+                        onCheckHealth = viewModel::checkApiHealth,
                         onBack = { leaveStep(false) },
                         onResetToIdle = { leaveStep(true) },
                         onStartIdMrzScan = viewModel::startIdMrzScan,
@@ -282,7 +285,7 @@ class MainActivity : ComponentActivity() {
                             ceiStatus = "Restarting NFC with the same MRZ…"
                         },
                         onProceedNonNfc = viewModel::proceedNonNfcId,
-                        modifier = Modifier.padding(innerPadding)
+                        modifier = Modifier.padding(innerPadding).fillMaxSize().wrapContentWidth()
                     )
                 }
             }

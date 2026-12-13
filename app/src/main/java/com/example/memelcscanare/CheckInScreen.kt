@@ -7,19 +7,24 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Badge
-import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Nfc
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -28,11 +33,6 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ContainedLoadingIndicator
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.background
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.ui.draw.clip
-import com.example.scannermemelc.ui.theme.GateButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -41,21 +41,21 @@ import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.filled.ChevronRight
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.ui.graphics.vector.ImageVector
-import com.example.scannermemelc.GateAppVersion
-import com.example.scannermemelc.ScannerControls
-import com.example.scannermemelc.ScannerDialog
-import com.example.scannermemelc.SettingsButton
-import com.example.scannermemelc.ui.theme.ScanGreen
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
-import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import com.example.scannermemelc.DeveloperTools
+import com.example.scannermemelc.GateAction
+import com.example.scannermemelc.GateHeader
+import com.example.scannermemelc.ToolsButton
+import com.example.scannermemelc.ui.theme.GateButton
+import com.example.scannermemelc.ui.theme.ScanGreen
 
 @Composable
 fun CheckInScreen(
@@ -75,6 +75,7 @@ fun CheckInScreen(
     onTicketQrScanned: (String) -> Unit,
     onPhotoMatch: (ByteArray?) -> Unit,
     onOpenScanner: () -> Unit,
+    onOpenCache: () -> Unit,
     onRepair: () -> Unit,
     onRegisterFormChange: (ceiRef: String, fullName: String, dob: String, tier: String, guardianVerified: Boolean) -> Unit,
     onSubmitRegisterTicket: () -> Unit,
@@ -92,71 +93,66 @@ fun CheckInScreen(
     onProceedNonNfc: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var settings by remember { mutableStateOf(false) }
     val home = uiState.state == CheckInState.IDLE
-    if (home && settings) {
-        ScannerControls(
-            mode = ScannerDialog.Settings, server = uiState.apiBaseUrl,
-            cachePaused = false, clearing = false, clearFailed = false, onCacheAction = {},
-            onDismiss = { settings = false }, onSave = onApiBaseUrlChange, onQuery = {}, showCache = false,
-            initialVersion = uiState.serverVersion
-        )
-    }
-    if (home && !settings) {
+    var tools by rememberSaveable { mutableStateOf(false) }
+    if (home) {
         LifecycleResumeEffect(uiState.apiBaseUrl, hasLocalNetworkPermission) {
             if (hasLocalNetworkPermission) onCheckHealth()
             onPauseOrDispose { }
         }
     }
+    if (home && tools) {
+        DeveloperTools(
+            server = uiState.apiBaseUrl,
+            version = uiState.serverVersion,
+            onSave = onApiBaseUrlChange,
+            onCache = onOpenCache,
+            onRepair = onRepair,
+            onTestMrz = onFillTestMrz,
+            onBack = { tools = false }
+        )
+        return
+    }
     Column(
-        modifier = modifier.widthIn(max = 480.dp).fillMaxSize().padding(16.dp),
+        modifier = modifier.widthIn(max = 520.dp).fillMaxSize().imePadding()
+            .then(if (home) Modifier.verticalScroll(rememberScrollState()) else Modifier)
+            .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text("Gate check-in", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                if (home) {
-                    val connected = uiState.apiHealthy
-                    val version = uiState.serverVersion
-                    val httpsNote = if (connected == true && !uiState.apiBaseUrl.startsWith("https://")) {
-                        " · Photos require HTTPS"
-                    } else {
-                        ""
-                    }
-                    Text(when (connected) {
-                        true -> when {
-                            version == null -> "●  Online$httpsNote"
-                            version.isCompatible -> "●  Online · ${version.summary}$httpsNote"
-                            else -> "●  Online · ${version.summary}"
-                        }
-                        false -> "●  Offline · Check settings"
-                        null -> "Connecting…"
-                    }, style = MaterialTheme.typography.labelMedium,
-                        color = when {
-                            connected == true && version?.isCompatible == false -> MaterialTheme.colorScheme.error
-                            connected == true -> ScanGreen
-                            connected == false -> MaterialTheme.colorScheme.error
-                            else -> MaterialTheme.colorScheme.onSurfaceVariant
-                        })
+        if (home) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Hackstage Gate", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                    val mismatch = uiState.serverVersion?.isCompatible == false
                     Text(
-                        "Gate v${GateAppVersion.appVersion} · Requires server >= v${GateAppVersion.requiredServerVersion}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        if (!hasLocalNetworkPermission) "Local network access off" else when (uiState.apiHealthy) {
+                            true -> when {
+                                mismatch -> "Version mismatch"
+                                !uiState.apiBaseUrl.startsWith("https://") -> "Online · Photos require HTTPS"
+                                else -> "Online"
+                            }
+                            false -> "Offline · Check connection"
+                            null -> "Connecting…"
+                        },
+                        style = MaterialTheme.typography.labelMedium,
+                        color = when {
+                            mismatch || uiState.apiHealthy == false -> MaterialTheme.colorScheme.error
+                            uiState.apiHealthy == true -> ScanGreen
+                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                        }
                     )
                 }
+                ToolsButton { tools = true }
             }
-            if (home) SettingsButton(Modifier) { settings = true }
-            else OutlinedButton(onClick = onBack) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, null, Modifier.size(18.dp))
-                Spacer(Modifier.size(6.dp))
-                Text("Back")
-            }
+        } else {
+            GateHeader(if (tools) "Quick Test MRZ" else "Guest check-in", onBack = onBack)
         }
-        if (home && uiState.apiHealthy == true && uiState.serverVersion?.isCompatible == false) {
-            val mismatch = uiState.serverVersion
+        if (home && hasLocalNetworkPermission &&
+            (uiState.apiHealthy == false || uiState.serverVersion?.isCompatible == false)
+        ) {
             Card(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
-                shape = RoundedCornerShape(16.dp),
+                shape = MaterialTheme.shapes.large,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Row(
@@ -167,16 +163,13 @@ fun CheckInScreen(
                     Icon(Icons.Default.Warning, null, tint = MaterialTheme.colorScheme.onErrorContainer)
                     Column(Modifier.weight(1f)) {
                         Text(
-                            "Server / Gate version mismatch",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.onErrorContainer
-                        )
-                        Text(
-                            mismatch.detail,
+                            if (uiState.apiHealthy == false) "Check-in needs a connection. The scanner can use saved tickets."
+                            else uiState.serverVersion?.detail.orEmpty(),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onErrorContainer
                         )
                     }
+                    androidx.compose.material3.TextButton(onClick = onCheckHealth) { Text("Retry") }
                 }
             }
         }
@@ -187,7 +180,7 @@ fun CheckInScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Local network permission required on Android 17 to reach LAN API.",
+                    text = "Allow local network access to reach the gate server.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error,
                     modifier = Modifier.weight(1f)
@@ -201,11 +194,11 @@ fun CheckInScreen(
         when (uiState.state) {
             CheckInState.IDLE -> IdleContent(
                 onStartIdMrzScan = {
-                    if (hasCameraPermission) onStartIdMrzScan() else onRequestCameraPermission()
+                    onStartIdMrzScan()
+                    if (!hasCameraPermission) onRequestCameraPermission()
                 },
                 onStartManualLookup = onStartManualLookup,
                 onOpenScanner = onOpenScanner,
-                onRepair = onRepair,
                 onStartDocumentCheck = onStartDocumentCheck
             )
 
@@ -241,7 +234,6 @@ fun CheckInScreen(
                 if (hasCameraPermission) {
                     MrzScannerView(
                         onMrzCaptured = onMrzCaptured,
-                        onManualTestFill = onFillTestMrz,
                         onCancel = onResetToIdle,
                         modifier = Modifier.weight(1f)
                     )
@@ -254,10 +246,11 @@ fun CheckInScreen(
             }
 
             CheckInState.ID_CHIP_READ -> {
+                if (tools) Text("Sample ID · This cannot unlock a real card.", color = MaterialTheme.colorScheme.primary)
                 CeiNfcContent(
                     mrzData = uiState.mrzData,
                     status = ceiStatus,
-                    onRescan = onStartIdMrzScan,
+                    onRescan = { tools = false; onStartIdMrzScan() },
                     onManualCheck = onStartDocumentCheck,
                     onProceedNonNfc = onProceedNonNfc,
                     onCancel = onResetToIdle,
@@ -335,68 +328,40 @@ fun CheckInScreen(
 
 @Composable
 private fun IdleContent(
-    onRepair: () -> Unit,
     onStartIdMrzScan: () -> Unit,
     onStartManualLookup: () -> Unit,
     onOpenScanner: () -> Unit,
     onStartDocumentCheck: () -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
-    Column(
-        Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
+    Card(
+        colors = CardDefaults.cardColors(containerColor = colors.primaryContainer),
+        shape = MaterialTheme.shapes.extraLarge
     ) {
-        Card(
-            colors = CardDefaults.cardColors(containerColor = colors.primaryContainer),
-            shape = RoundedCornerShape(32.dp)
-        ) {
-            Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Icon(Icons.Default.Badge, null, Modifier.size(36.dp), tint = colors.onPrimaryContainer)
-                Text("Guest check-in", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                Text("Check the ID first. If no prechecked ticket matches, scan the guest’s ticket QR.",
-                    style = MaterialTheme.typography.bodyMedium, color = colors.onPrimaryContainer)
-                GateButton(onClick = onStartIdMrzScan,
-                    modifier = Modifier.fillMaxWidth()) {
-                    Text("Scan ID", style = MaterialTheme.typography.titleMedium)
-                }
+        Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text("Guest check-in", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+            Text("Start with the guest’s ID. Scan the ticket QR only when prompted.",
+                style = MaterialTheme.typography.bodyMedium)
+            GateButton(onClick = onStartIdMrzScan, modifier = Modifier.fillMaxWidth()) {
+                Icon(Icons.Default.Badge, null)
+                Spacer(Modifier.size(10.dp))
+                Text("Scan ID", style = MaterialTheme.typography.titleMedium)
+            }
+            OutlinedButton(onClick = onStartDocumentCheck, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                Icon(Icons.Default.Edit, null, Modifier.size(18.dp), tint = colors.onPrimaryContainer)
+                Spacer(Modifier.size(8.dp))
+                Text("Check a document manually", color = colors.onPrimaryContainer)
             }
         }
-        Column(
-            modifier = Modifier.fillMaxWidth().clip(MaterialTheme.shapes.extraLarge),
-            verticalArrangement = Arrangement.spacedBy(3.dp)
-        ) {
-            GateAction(Icons.Default.Nfc, "Wristband scanner", "Check a band or ticket", onOpenScanner)
-            GateAction(Icons.Default.Search, "Ticket lookup", "Find a pass by code or ID", onStartManualLookup)
-            GateAction(Icons.Default.Build, "Repair wristband", "Inspect or restore an NFC ticket", onRepair)
-        }
-        OutlinedButton(onClick = onStartDocumentCheck, shape = RoundedCornerShape(16.dp),
-            modifier = Modifier.fillMaxWidth().height(52.dp)) {
-            Text("Check a document manually")
-        }
     }
+    GateAction(Icons.Default.Search, "Ticket lookup", "Find a guest by name, code or ID", onStartManualLookup)
+    Text("Entry & exit", style = MaterialTheme.typography.labelLarge, color = colors.primary,
+        modifier = Modifier.padding(top = 8.dp))
+    GateAction(Icons.Default.Nfc, "Wristband scanner", "Scan in, scan out or add a brand stamp", onOpenScanner)
 }
 
 @Composable
-private fun GateAction(icon: ImageVector, title: String, subtitle: String, onClick: () -> Unit) {
-    val colors = MaterialTheme.colorScheme
-    Row(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small)
-        .background(colors.surfaceContainer).clickable(onClick = onClick).padding(16.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-        Box(Modifier.size(44.dp).background(colors.secondaryContainer, CircleShape),
-            contentAlignment = Alignment.Center) {
-            Icon(icon, null, Modifier.size(24.dp), tint = colors.onSecondaryContainer)
-        }
-        Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.titleMedium)
-            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        Icon(Icons.Default.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-    }
-}
-
-@Composable
-private fun PrecheckedIdContent(
+internal fun PrecheckedIdContent(
     input: String,
     tickets: List<TicketInfo>,
     isLoadingTickets: Boolean,
@@ -407,74 +372,94 @@ private fun PrecheckedIdContent(
     onCancel: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Column(
+    val query = input.trim()
+    val matches = remember(tickets, query) {
+        if (query.isEmpty()) tickets else tickets.filter {
+            it.fullName.contains(query, ignoreCase = true) || it.passId.contains(query, ignoreCase = true) ||
+                it.ticketCode.contains(query, ignoreCase = true) || it.ceiRef.contains(query, ignoreCase = true)
+        }
+    }
+    val focus = LocalFocusManager.current
+    LazyColumn(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Text(
-            text = "Pre-Checked Guest Lookup",
-            style = MaterialTheme.typography.titleMedium
-        )
-        OutlinedTextField(
-            value = input,
-            onValueChange = onInputChange,
-            label = { Text("Ticket Code, Pass ID, or CEI Ref") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth()
-        )
-        if (!errorMessage.isNullOrBlank()) {
-            Text(text = errorMessage, color = MaterialTheme.colorScheme.error)
-        }
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            OutlinedButton(onClick = onCancel, modifier = Modifier.weight(1f)) {
-                Text("Cancel")
-            }
-            Button(onClick = onSubmit, modifier = Modifier.weight(1f)) {
-                Text("Validate")
-            }
-        }
-
-        if (isLoadingTickets) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                CircularProgressIndicator(modifier = Modifier.size(18.dp))
-                Text("Loading guest list…", style = MaterialTheme.typography.bodySmall)
-            }
-        } else if (tickets.isNotEmpty()) {
-            Text(
-                text = "Select a guest to check their ticket",
-                style = MaterialTheme.typography.labelMedium
-            )
-            LazyColumn(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                items(tickets, key = { it.passId }) { ticket ->
-                    Card(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onSelectTicket(ticket) }
-                    ) {
-                        Column(modifier = Modifier.padding(12.dp)) {
-                            Text(
-                                text = "${ticket.fullName} (${ticket.tier})",
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            Text(
-                                text = "${ticket.passId} • ${ticket.ticketCode} • ${ticket.ceiRef}",
-                                style = MaterialTheme.typography.bodySmall
-                            )
-                            Text(
-                                text = "${ticket.ageBand} • ${ticket.status}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary
-                            )
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Find a prechecked guest",
+                    style = MaterialTheme.typography.titleMedium
+                )
+                OutlinedTextField(
+                    value = input,
+                    onValueChange = onInputChange,
+                    label = { Text("Guest name, ticket code, pass ID or CEI") },
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(onSearch = {
+                        if (query.isNotEmpty() && matches.none { it.fullName.contains(query, ignoreCase = true) }) {
+                            onSubmit()
+                        } else {
+                            focus.clearFocus()
                         }
+                    }),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (!errorMessage.isNullOrBlank()) {
+                    Text(text = errorMessage, color = MaterialTheme.colorScheme.error)
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(onClick = onCancel, modifier = Modifier.weight(1f)) {
+                        Text("Cancel")
+                    }
+                    Button(onClick = onSubmit, enabled = query.isNotEmpty(), modifier = Modifier.weight(1f)) {
+                        Text("Check code")
+                    }
+                }
+
+                if (isLoadingTickets) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        CircularProgressIndicator(modifier = Modifier.size(18.dp))
+                        Text("Loading guest list…", style = MaterialTheme.typography.bodySmall)
+                    }
+                } else if (matches.isNotEmpty()) {
+                    Text(
+                        text = "Select a guest to check the ticket",
+                        style = MaterialTheme.typography.labelMedium
+                    )
+                } else {
+                    Text("No matching guests in the list. Enter a code or ID to check the server.",
+                        style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+        }
+        if (!isLoadingTickets) {
+            items(matches, key = { it.passId }) { ticket ->
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onSelectTicket(ticket) }
+                ) {
+                    Column(modifier = Modifier.padding(12.dp)) {
+                        Text(
+                            text = "${ticket.fullName} (${ticket.tier})",
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = "${ticket.passId} • ${ticket.ticketCode} • ${ticket.ceiRef}",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        Text(
+                            text = "${ticket.ageBand} • ${ticket.status}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
                     }
                 }
             }
@@ -523,7 +508,7 @@ private fun CeiNfcContent(
             ) {
                 Icon(Icons.Default.Badge, contentDescription = null)
                 Spacer(modifier = Modifier.size(8.dp))
-                Text("Non-NFC ID (Pull Data & Photo)")
+                Text("Continue without NFC")
             }
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -684,7 +669,7 @@ private fun NfcWriteBandContent(
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.primaryContainer
         ),
-        modifier = Modifier.fillMaxWidth()
+        modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
@@ -694,7 +679,7 @@ private fun NfcWriteBandContent(
                 Icon(Icons.Default.Nfc, contentDescription = null)
                 Spacer(modifier = Modifier.size(8.dp))
                 Text(
-                    text = if (errorMessage == null) "Tap NTAG215 Wristband to Bind & Write" else "Writing paused",
+                    text = if (errorMessage == null) "Hold the NTAG215 wristband still" else "Writing paused",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold
                 )
@@ -712,7 +697,7 @@ private fun NfcWriteBandContent(
                     )
                 }
                 Text(
-                    text = "RAW v2 · UID read from chip · Sponsor space reserved",
+                    text = "Keep the band against the phone until the write is verified.",
                     style = MaterialTheme.typography.bodySmall
                 )
             }
@@ -936,11 +921,15 @@ private fun DocumentCheckContent(
                 !check.hasValidDob(),
             singleLine = true, modifier = Modifier.fillMaxWidth()
         )
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            androidx.compose.material3.Checkbox(
-                checked = check.confirmed,
-                onCheckedChange = { onChange(check.copy(confirmed = it)) }
-            )
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(
+                value = check.confirmed, role = Role.Checkbox,
+                onValueChange = { onChange(check.copy(confirmed = it)) }
+            ),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            androidx.compose.material3.Checkbox(checked = check.confirmed, onCheckedChange = null)
+            Spacer(Modifier.size(12.dp))
             Text("I checked the photo, details and expiry date.")
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

@@ -10,6 +10,7 @@
     <string name="nfc_success">Bilet valid pentru asociere</string>
     <string name="nfc_failure">E101 · Citire NFC eșuată</string>
     <string name="nfc_disabled">E102 · Activați NFC din setări</string>
+    <string name="nfc_settings">Setări NFC</string>
     <string name="nfc_missing">E103 · NFC indisponibil pe acest dispozitiv</string>
     <string name="ticket_type">Bilet</string>
     <string name="next_ticket">Bilet următor</string>
