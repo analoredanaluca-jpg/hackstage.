@@ -48,8 +48,9 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onPause() {
+        val wasWritingBand = nfcController.writingBand
         nfcController.release()
-        if (viewModel.uiState.value.state == CheckInState.BRACELET_WRITE) {
+        if (viewModel.uiState.value.state == CheckInState.BRACELET_WRITE && wasWritingBand) {
             viewModel.onNfcWriteError("Session paused. Inspect the band before trying again.")
         }
         super.onPause()
