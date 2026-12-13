@@ -236,9 +236,14 @@ class ManagementTest(unittest.TestCase):
             return c.post("/api/band/repair", json=common).json()
         self.assertEqual(issued, repair())
         probe = dict(common, face_record=record, probe=vector)
-        self.assertEqual(c.post(compare, json=probe).json(), {"similar": True})
+        self.assertEqual(c.post(compare, json=probe).json(),
+                         {"similar": True, "similarity": 1.0, "threshold": 0.45})
+        orthogonal = encode(pack_int5([12, 15] * 256))
+        self.assertEqual(c.post(compare, json=dict(probe, probe=orthogonal)).json(),
+                         {"similar": False, "similarity": 0.0, "threshold": 0.45})
         opposite = encode(pack_int5([-15, 12] * 256))
-        self.assertEqual(c.post(compare, json=dict(probe, probe=opposite)).json(), {"similar": False})
+        self.assertEqual(c.post(compare, json=dict(probe, probe=opposite)).json(),
+                         {"similar": False, "similarity": -1.0, "threshold": 0.45})
         for invalid in (dict(wristband_uid="BAD"), dict(pass_id="PASS-0002"), dict(face_record=encode(bytes(348)))):
             self.assertEqual(c.post(compare, json=probe | invalid).status_code, 409)
         self.assertEqual(c.post(compare, json=dict(probe, probe="!")).status_code, 422)

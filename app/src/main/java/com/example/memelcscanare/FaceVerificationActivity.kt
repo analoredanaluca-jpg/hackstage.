@@ -9,16 +9,19 @@ import android.graphics.Matrix
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.ImageProxy
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.example.scannermemelc.ui.theme.ScannerMemelcTheme
@@ -27,11 +30,19 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import java.util.concurrent.atomic.AtomicReference
+
+internal data class FaceMatch(val similar: Boolean, val score: Double?, val threshold: Double?) : java.io.Serializable {
+    companion object {
+        fun parse(json: JSONObject): FaceMatch {
+            fun value(key: String) = (json.opt(key) as? Number)?.toDouble()?.takeIf { it in -1.0..1.0 }
+            return FaceMatch(json.get("similar") as Boolean, value("similarity"), value("threshold"))
+        }
+    }
+}
 
 internal class FaceCheck(
     private val server: String,
@@ -43,14 +54,14 @@ internal class FaceCheck(
         .putExtra("server", server).putExtra("pass", passId)
         .putExtra("uid", uid).putExtra("record", record)
 
-    fun compare(probe: ByteArray): Boolean {
+    fun compare(probe: ByteArray): FaceMatch {
         require(validServer(server) && server.startsWith("https://"))
         require(probe.size == 320 && record.size == SEALED_SIZE)
         val body = JSONObject().put("model", FACE_MODEL).put("pass_id", passId)
             .put("wristband_uid", uid).put("face_record", record.b64()).put("probe", probe.b64())
         return gateJson("$server/api/band/face-verify", body).use {
             check(it.code == 200)
-            JSONObject(it.body!!.string()).get("similar") as Boolean
+            FaceMatch.parse(JSONObject(it.body!!.string()))
         }
     }
 }
@@ -59,6 +70,10 @@ class FaceVerificationActivity : ComponentActivity() {
     private val quiet by lazy { NfcStandby(this) }
     private var foreground by mutableStateOf(false)
 
+    private val requestCamera = registerForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
+        if (!allowed) finish()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
@@ -66,10 +81,13 @@ class FaceVerificationActivity : ComponentActivity() {
             requireNotNull(intent.getStringExtra("server")), requireNotNull(intent.getStringExtra("pass")),
             requireNotNull(intent.getStringExtra("uid")), requireNotNull(intent.getByteArrayExtra("record"))
         )
+        if (savedInstanceState == null && checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+            requestCamera.launch(Manifest.permission.CAMERA)
+        }
         setContent {
             ScannerMemelcTheme {
                 Surface(Modifier.fillMaxSize()) {
-                    if (foreground) Verification(check, ::finish)
+                    Verification(check, foreground, ::finish)
                 }
             }
         }
@@ -94,87 +112,133 @@ private fun upright(frame: ImageProxy): Bitmap {
     return Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, rotation, true)
 }
 
+// Retry only local detection. Each session sends at most one probe, even on a mismatch.
+internal suspend fun liveFaceProbe(
+    capture: suspend () -> ByteArray,
+    onMiss: () -> Unit
+): ByteArray {
+    while (true) {
+        try {
+            return capture()
+        } catch (_: FaceCaptureError) {
+            onMiss()
+            delay(300)
+        }
+    }
+}
+
 @Composable
-private fun Verification(check: FaceCheck, done: () -> Unit) {
+internal fun MatchMeter(match: FaceMatch) {
+    val score = match.score ?: return
+    val threshold = match.threshold ?: return
+    val colors = MaterialTheme.colorScheme
+    val accent = if (match.similar) colors.primary else colors.error
+    fun label(value: Double) = String.format(java.util.Locale.ROOT, "%.2f", value)
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Similaritate facială", style = MaterialTheme.typography.titleMedium)
+            Text(label(score), style = MaterialTheme.typography.headlineLarge, color = accent)
+            Canvas(Modifier.fillMaxWidth().height(24.dp)) {
+                val pad = 7.dp.toPx()
+                fun point(value: Double) = Offset(pad + (size.width - 2 * pad) * ((value + 1) / 2).toFloat(), center.y)
+                drawLine(colors.outlineVariant, point(-1.0), point(1.0), 8.dp.toPx(), StrokeCap.Round)
+                drawLine(accent, point(-1.0), point(score), 8.dp.toPx(), StrokeCap.Round)
+                drawCircle(accent, pad, point(score))
+                val x = point(threshold).x
+                drawLine(colors.onSurface, Offset(x, 0f), Offset(x, size.height), 2.dp.toPx())
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("−1")
+                Text("Prag · ${label(threshold)}", style = MaterialTheme.typography.labelLarge)
+                Text("+1")
+            }
+            Text("Mai aproape de +1 înseamnă o asemănare mai mare.", style = MaterialTheme.typography.bodySmall)
+        }
+    }
+}
+
+@Composable
+private fun Verification(check: FaceCheck, foreground: Boolean, done: () -> Unit) {
     val context = LocalContext.current
-    val camera = Manifest.permission.CAMERA
-    var granted by remember { mutableStateOf(context.checkSelfPermission(camera) == PackageManager.PERMISSION_GRANTED) }
-    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted = it }
-    val scope = rememberCoroutineScope()
-    val pending = remember { AtomicReference<CompletableDeferred<Bitmap>?>() }
-    var busy by remember { mutableStateOf(false) }
-    var message by remember { mutableStateOf("") }
-    var cameraError by remember { mutableStateOf(false) }
-    var ready by remember { mutableStateOf(false) }
-    var result by remember { mutableStateOf<Boolean?>(null) }
+    var result by rememberSaveable { mutableStateOf<FaceMatch?>(null) }
+    var failure by rememberSaveable { mutableStateOf("") }
+    var comparing by rememberSaveable { mutableStateOf(false) }
+    val granted = foreground && context.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
 
     Column(
         Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         Text("Verificare facială", style = MaterialTheme.typography.headlineSmall)
-        Text("Demo · Cere acordul persoanei. Se trimite la server doar vectorul facial. Imaginea nu se salvează.")
         when {
             result != null -> {
-                Text(if (result == true) "Fețe similare" else "Potrivire neconfirmată",
+                val match = requireNotNull(result)
+                Text(if (match.similar) "Fețe similare" else "Potrivire neconfirmată",
                     style = MaterialTheme.typography.titleLarge,
-                    color = if (result == true) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
+                    color = if (match.similar) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
+                MatchMeter(match)
                 Text("Rezultat orientativ. Nu verifică prezența fizică. Confirmă identitatea și vizual.")
-                OutlinedButton(onClick = { result = null }) { Text("Repetă") }
             }
-            !granted -> Button(onClick = { permission.launch(camera) }) { Text("Permite accesul la cameră") }
-            cameraError -> Text("Camera nu este disponibilă. Verifică manual.")
+            failure.isNotEmpty() -> Text(failure, color = MaterialTheme.colorScheme.error)
+            !granted -> Text("Verificarea necesită acces la cameră.")
             else -> {
-                LaunchedEffect(ready) {
-                    if (!ready) {
-                        delay(15000)
-                        cameraError = true
-                    }
-                }
-                CameraAnalysisPreview(onError = { cameraError = true }) { image ->
-                    if (!ready) ready = true
-                    val request = pending.getAndSet(null)
-                    try {
-                        if (request != null) request.complete(upright(image))
-                    } catch (e: Exception) {
-                        request?.completeExceptionally(e)
-                    } finally {
-                        image.close()
-                    }
-                }
-                Text("Încadrează o singură față, din față, în lumină bună.")
-                Button(enabled = ready && !busy, modifier = Modifier.fillMaxWidth(), onClick = {
-                    busy = true
-                    message = ""
-                    scope.launch {
+                val pending = remember { AtomicReference<CompletableDeferred<Bitmap>?>() }
+                var hint by remember { mutableStateOf("Se deschide camera…") }
+                if (!comparing) {
+                    CameraAnalysisPreview(onError = { failure = "Camera nu este disponibilă." }) { image ->
+                        val request = pending.getAndSet(null)
                         try {
-                            val frame = CompletableDeferred<Bitmap>()
-                            pending.set(frame)
-                            val image = withTimeoutOrNull(3500) { frame.await() }
-                            if (image == null) {
-                                message = "Camera nu a trimis imaginea. Încearcă din nou."
-                            } else {
-                                val probe = withContext(Dispatchers.Default) { ArcFace.embed(context, image) }
-                                result = withContext(Dispatchers.IO) { check.compare(probe) }
-                            }
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (_: FaceCaptureError) {
-                            message = "Este necesară o singură față clară. Încearcă din nou."
-                        } catch (_: Exception) {
-                            message = "Verificare indisponibilă. Verifică serverul și brățara sau confirmă manual."
+                            if (request != null) request.complete(upright(image))
+                        } catch (e: Exception) {
+                            request?.completeExceptionally(e)
                         } finally {
-                            pending.set(null)
-                            busy = false
+                            image.close()
                         }
                     }
-                }) { Text(when {
-                    !ready -> "Se deschide camera…"
-                    busy -> "Se verifică…"
-                    else -> "Compară cu brățara"
-                }) }
-                if (message.isNotBlank()) Text(message, color = MaterialTheme.colorScheme.error)
+                }
+                LinearProgressIndicator(Modifier.fillMaxWidth())
+                Text(if (comparing) "Se verifică…" else hint)
+                Text("Demo · Se trimite la server doar vectorul facial. Imaginea nu se salvează.",
+                    style = MaterialTheme.typography.bodySmall)
+                LaunchedEffect(Unit) {
+                    if (comparing) {
+                        failure = "Verificarea a fost întreruptă."
+                        return@LaunchedEffect
+                    }
+                    try {
+                        var firstFrame = true
+                        val probe = withTimeoutOrNull(30000) {
+                            liveFaceProbe(capture = {
+                                val frame = CompletableDeferred<Bitmap>()
+                                pending.set(frame)
+                                val image = frame.await()
+                                if (firstFrame) {
+                                    firstFrame = false
+                                    hint = "Privește spre cameră. Verificarea începe automat."
+                                }
+                                withContext(Dispatchers.Default) { ArcFace.embed(context, image) }
+                            }, onMiss = {
+                                hint = "Încadrează o singură față, în lumină bună."
+                            })
+                        }
+                        if (probe == null) {
+                            failure = "Nu s-a detectat o singură față clară în 30 de secunde."
+                        } else {
+                            comparing = true
+                            result = withContext(Dispatchers.IO) { check.compare(probe) }
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        failure = "Verificare indisponibilă. Verifică serverul și brățara sau confirmă manual."
+                    } finally {
+                        pending.getAndSet(null)?.cancel()
+                    }
+                }
             }
+        }
+        if (failure.isNotEmpty() || result?.similar == false) {
+            OutlinedButton(onClick = { comparing = false; failure = ""; result = null }) { Text("Repetă") }
         }
         OutlinedButton(onClick = done, modifier = Modifier.fillMaxWidth()) { Text("Închide") }
     }

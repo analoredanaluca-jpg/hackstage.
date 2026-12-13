@@ -1,7 +1,7 @@
 """One-to-one comparison for a single presented buffalo_l wristband."""
 import base64
 import hmac
-from math import sqrt
+from math import floor, sqrt
 import secrets
 
 from cryptography.exceptions import InvalidTag
@@ -53,7 +53,7 @@ def enroll(conn, pass_id: str, uid: str, packed: bytes) -> str:
     return encode(sealed)
 
 
-def verify(conn, pass_id: str, uid: str, record: str, probe: str) -> bool:
+def verify(conn, pass_id: str, uid: str, record: str, probe: str) -> dict:
     row = conn.execute("""
         SELECT f.key_bytes, f.sealed, i.face_int5
         FROM band_faces f JOIN ticket_identity i USING(pass_id)
@@ -73,4 +73,6 @@ def verify(conn, pass_id: str, uid: str, record: str, probe: str) -> bool:
         raise HTTPException(409, "Reference has changed.")
     a, b = unpack_int5(template), unpack_int5(vector(probe))
     similarity = sum(x*y for x, y in zip(a, b)) / sqrt(sum(x*x for x in a) * sum(y*y for y in b))
-    return similarity >= DEMO_THRESHOLD
+    # Decide at full precision. Keep the display value below the cutoff for near misses.
+    return {"similar": similarity >= DEMO_THRESHOLD,
+            "similarity": floor(similarity * 100) / 100, "threshold": DEMO_THRESHOLD}

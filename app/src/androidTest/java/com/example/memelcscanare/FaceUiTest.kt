@@ -23,6 +23,12 @@ class FaceUiTest {
         ui.waitUntil(15000) { ui.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
     }
 
+    @Test fun scoreAndThresholdAreVisible() {
+        ui.setContent { ScannerMemelcTheme { MatchMeter(FaceMatch(true, 0.76, 0.45)) } }
+        ui.onNodeWithText("0.76").assertExists()
+        ui.onNodeWithText("Prag · 0.45").assertExists()
+    }
+
     @Test fun chipPhotoReviewOptIn() {
         assumeTrue(InstrumentationRegistry.getArguments().getString("faceFixture") == "true")
         val photo = InstrumentationRegistry.getInstrumentation().context.assets.open("sample1.jpg").use { it.readBytes() }
@@ -46,10 +52,8 @@ class FaceUiTest {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val check = FaceCheck(server, "PASS-0004", "04010203", ByteArray(SEALED_SIZE))
         ActivityScenario.launch<FaceVerificationActivity>(check.intent(context)).use {
-            val action = "Compară cu brățara"
-            waitFor(action)
-            ui.onNodeWithText(action).performScrollTo().performClick()
-            waitFor("Este necesară o singură față clară. Încearcă din nou.")
+            waitFor("Încadrează o singură față, în lumină bună.")
+            ui.onNodeWithText("Compară cu brățara").assertDoesNotExist()
             ui.onNodeWithText("Închide").performScrollTo().performClick()
         }
     }

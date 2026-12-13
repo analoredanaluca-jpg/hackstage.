@@ -73,7 +73,9 @@ class FaceIntegrationTest {
         val check = requireNotNull(input.faceCheck(server, active))
         // Simulate opening the camera long enough for Uvicorn to close the idle socket.
         Thread.sleep(6500)
-        assertTrue(check.compare(thumbnail))
-        assertFalse(check.compare(other))
+        val same = check.compare(thumbnail)
+        val different = check.compare(other)
+        assertTrue(same.similar && same.score!! >= same.threshold!!)
+        assertTrue(!different.similar && different.score!! < different.threshold!!)
     }
 }

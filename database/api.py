@@ -236,7 +236,7 @@ def issue_wristband(req, packed=None):
 def verify_face(req: FaceVerifyRequest):
     conn = get_connection()
     try:
-        return {"similar": face.verify(conn, req.pass_id, req.wristband_uid, req.face_record, req.probe)}
+        return face.verify(conn, req.pass_id, req.wristband_uid, req.face_record, req.probe)
     finally:
         conn.close()
 

@@ -40,7 +40,7 @@ The script checks the archive SHA-256 and extracts SCRFD and ArcFace R50 into th
 
 1. Read the electronic ID and compare the person with the displayed portrait. With the guest’s consent, select **Match confirmed · Enroll face with consent**. The app uses the chip photo when available, otherwise the saved ticket thumbnail after a matching chip read. The ordinary **Continue** action skips enrollment.
 2. Hold a formatted, writable NTAG215 or larger still until verified. If contact breaks after binding, inspect and repair that same band.
-3. Scan the enrolled band, choose **Verifică fața** and frame one consenting guest in the rear camera. Tap **Compară cu brățara**. The phone sends a quantized vector over HTTPS and discards the frame. The comparison requires the server. It provides no liveness detection. Always review the ID manually.
+3. Scan the enrolled band, choose **Verifică fața** and frame one consenting guest in the rear camera. The camera compares automatically as soon as it detects one face. It stops after one comparison or 30 seconds without a usable frame. The phone sends a quantized vector over HTTPS and discards the frame. The comparison requires the server. It provides no liveness detection. Always review the ID manually.
 
 For emulator tests, place two different synthetic portraits at `app/face-test-assets/sample1.jpg` and `sample2.jpg`. Use the `faceFixture=true` instrumentation argument only with a fresh seeded test gateway at `https://127.0.0.1:18443`. This binds PASS-0001. Use `emptyCamera=true` only with an empty emulated camera and camera permission granted.
 

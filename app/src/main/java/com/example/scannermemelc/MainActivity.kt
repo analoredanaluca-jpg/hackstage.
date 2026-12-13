@@ -642,6 +642,8 @@ fun TicketScreen(
                     TicketField(stringResource(R.string.pass_id), holder?.passId.orEmpty())
                     TicketField(stringResource(R.string.ticket_type), holder?.ticketType.orEmpty())
                     if (onVerify != null) {
+                        Text("Cu acordul persoanei, camera verifică automat fața.",
+                            style = MaterialTheme.typography.bodySmall)
                         Button(onClick = onVerify, enabled = !counting, modifier = Modifier.fillMaxWidth()) {
                             Text("Verifică fața")
                         }

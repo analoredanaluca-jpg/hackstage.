@@ -119,7 +119,7 @@ Guest check-in calls `POST /api/bind` to bind a physical wristband UID to a pass
 On the updated API, `/api/validate` supplies `ticket.face_model` as `buffalo_l-r50-int5-v1`. Both new routes require POST through the HTTPS gateway. Binary fields use standard Base64.
 
 - `/api/band/face-bind` takes the normal binding fields plus `model`, `face_int5` and `ticket_capacity` in UTF-8 bytes after reserving NDEF overhead, the face record and a future brand stamp. Scale each 512-vector by its maximum absolute value to ±15 and pack signed five-bit values LSB first. A successful transaction stores the 320-byte vector and returns the signed ticket and `face_record`. Write the ticket first and the external type `hackstage:face1` second. Its 348-byte payload combines a 12-byte nonce, AES-GCM ciphertext and a 16-byte tag. Repair returns the same encrypted record.
-- `/api/band/face-verify` accepts `model`, `pass_id`, `wristband_uid`, `face_record` and a packed camera `probe`. It checks the active binding and returns a boolean `similar`. A 409 means the reference or binding is stale or invalid. Neither verification nor repair counts a scan.
+- `/api/band/face-verify` accepts `model`, `pass_id`, `wristband_uid`, `face_record` and a packed camera `probe`. It checks the active binding and returns a boolean `similar`, the cosine `similarity` in [−1, +1] rounded down to hundredths, and the decision `threshold`. The server compares at full precision. Older responses containing just `similar` display the verdict alone. A 409 means the reference or binding is stale or invalid. Neither verification nor repair counts a scan.
 
 ## AI handoff — read brand visits from NFC (v1)
 
