@@ -19,7 +19,6 @@ import androidx.compose.material.icons.filled.Badge
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Nfc
-import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
@@ -159,7 +158,6 @@ fun CheckInScreen(
                     if (hasCameraPermission) onStartIdMrzScan() else onRequestCameraPermission()
                 },
                 onStartManualLookup = onStartManualLookup,
-                onStartRegisterTicket = onStartRegisterTicket,
                 onOpenScanner = onOpenScanner,
                 onRepair = onRepair,
                 onStartDocumentCheck = onStartDocumentCheck
@@ -175,6 +173,9 @@ fun CheckInScreen(
             }
 
             CheckInState.TICKET_QR_SCAN -> {
+                if (uiState.ceiReadResult != null) {
+                    Text("No prechecked ticket found for this ID. Scan an issued ticket to continue.")
+                }
                 if (hasCameraPermission) {
                     QrCodeScannerView(
                         onQrScanned = onTicketQrScanned,
@@ -260,7 +261,9 @@ fun CheckInScreen(
                 )
             }
 
-            CheckInState.PHOTO_REVIEW -> PortraitReview(uiState, onPhotoMatch, onResetToIdle)
+            CheckInState.PHOTO_REVIEW -> PortraitReview(
+                uiState, onPhotoMatch, onResetToIdle, hasCameraPermission, onRequestCameraPermission
+            )
 
             CheckInState.BRACELET_WRITE -> {
                 NfcWriteBandContent(
@@ -289,7 +292,6 @@ private fun IdleContent(
     onRepair: () -> Unit,
     onStartIdMrzScan: () -> Unit,
     onStartManualLookup: () -> Unit,
-    onStartRegisterTicket: () -> Unit,
     onOpenScanner: () -> Unit,
     onStartDocumentCheck: () -> Unit
 ) {
@@ -306,7 +308,7 @@ private fun IdleContent(
             Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Icon(Icons.Default.Badge, null, Modifier.size(36.dp), tint = colors.onPrimaryContainer)
                 Text("Guest check-in", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                Text("Scan the printed ID lines, then hold the document against the phone.",
+                Text("Check the ID first. If no prechecked ticket matches, scan the guest’s ticket QR.",
                     style = MaterialTheme.typography.bodyMedium, color = colors.onPrimaryContainer)
                 GateButton(onClick = onStartIdMrzScan,
                     modifier = Modifier.fillMaxWidth()) {
@@ -319,7 +321,6 @@ private fun IdleContent(
             verticalArrangement = Arrangement.spacedBy(3.dp)
         ) {
             GateAction(Icons.Default.Nfc, "Wristband scanner", "Check a band or ticket", onOpenScanner)
-            GateAction(Icons.Default.QrCodeScanner, "Register a guest", "Scan a new ticket QR code", onStartRegisterTicket)
             GateAction(Icons.Default.Search, "Ticket lookup", "Find a pass by code or ID", onStartManualLookup)
             GateAction(Icons.Default.Build, "Repair wristband", "Inspect or restore an NFC ticket", onRepair)
         }
@@ -745,7 +746,7 @@ private fun RegisterTicketContent(
         )
         OutlinedTextField(
             value = uiState.regCeiRef,
-            readOnly = uiState.documentCheck != null,
+            readOnly = true,
             onValueChange = {
                 onFormChange(it, uiState.regFullName, uiState.regDob, uiState.regTier, uiState.regGuardianVerified)
             },

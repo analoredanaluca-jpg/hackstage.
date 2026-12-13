@@ -49,6 +49,12 @@ CREATE TABLE IF NOT EXISTS wristbands (
     updated_at        INTEGER NOT NULL
 );
 
+-- Keep one revision per affected pass, including tombstones for deleted tickets.
+CREATE TABLE IF NOT EXISTS scanner_changes (
+    revision INTEGER PRIMARY KEY AUTOINCREMENT,
+    pass_id TEXT NOT NULL UNIQUE
+);
+
 CREATE TABLE IF NOT EXISTS quests (
     quest_id          TEXT PRIMARY KEY,
     title             TEXT NOT NULL,
@@ -180,11 +186,34 @@ def mark_sponsor(conn, pass_id, quest_id):
     """, (quest_id, pass_id))
 
 
+def install_scanner_triggers(conn):
+    for table, fields in (
+        ("tickets", "ticket_code, cei_ref, full_name, tier, status, age_band, guardian_verified"),
+        ("wristbands", "wristband_uid, state"),
+        ("band_faces", "wristband_uid, sealed"),
+    ):
+        for action in ("INSERT", "DELETE", "UPDATE"):
+            event = f"UPDATE OF pass_id, {fields}" if action == "UPDATE" else action
+            refs = {"INSERT": ["NEW"], "DELETE": ["OLD"], "UPDATE": ["OLD", "NEW"]}[action]
+            changes = ""
+            for ref in refs:
+                # The outer statement's conflict policy can override INSERT OR REPLACE.
+                changes += f"""
+                    DELETE FROM scanner_changes WHERE pass_id={ref}.pass_id;
+                    INSERT INTO scanner_changes(pass_id) VALUES ({ref}.pass_id);
+                """
+            conn.execute(f"""
+                CREATE TRIGGER IF NOT EXISTS scanner_{table}_{action}
+                AFTER {event} ON {table} BEGIN {changes} END
+            """)
+
+
 def migrate(db_path: str = DB_PATH):
     with closing(get_connection(db_path)) as conn, conn:
         conn.executescript(SCHEMA_SQL)
         conn.execute("BEGIN IMMEDIATE")
         columns = {row["name"] for row in conn.execute("PRAGMA table_info(tickets)")}
+        install_scanner_triggers(conn)
         sync_pass_sequence(conn)
         register_quest_sponsors(conn)
         if "sponsor_bitmap" not in columns:

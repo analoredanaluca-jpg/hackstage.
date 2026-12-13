@@ -286,15 +286,26 @@ class CheckInViewModel : ViewModel() {
 
     private fun validateCurrentGuest(query: String, scanId: String = java.util.UUID.randomUUID().toString()) {
         currentScanId = scanId
-        val baseUrl = _uiState.value.apiBaseUrl
+        val snapshot = _uiState.value
+        val documentOnly = snapshot.ceiReadResult != null && snapshot.regTicketCode.isBlank()
+        val baseUrl = snapshot.apiBaseUrl
         viewModelScope.launch(Dispatchers.IO) {
             val result = GateApiClient.validate(
                 baseUrl = baseUrl,
                 query = query,
-                scanId = scanId
+                scanId = scanId,
+                documentOnly = documentOnly
             )
             _uiState.update { current ->
                 if (currentScanId != scanId || current.state != CheckInState.DB_CHECK || current.scannedQuery != query) return@update current
+                if (current.needsTicketQr(result)) {
+                    return@update current.copy(
+                        state = CheckInState.TICKET_QR_SCAN,
+                        isLoading = false,
+                        validateResult = null,
+                        errorMessage = null
+                    )
+                }
                 if (result.allowed) {
                     val ticket = result.ticket
                     val updatedCei = current.ceiReadResult?.let { cei ->
@@ -322,7 +333,8 @@ class CheckInViewModel : ViewModel() {
                     )
                 } else {
                     // If network/HTTP error occurred, check local cached tickets as fallback
-                    val cachedMatch = if (result.isHttpError) {
+                    val cachedMatch = if (result.isHttpError && current.ceiReadResult == null &&
+                        (result.httpStatus == null || result.httpStatus == 0 || result.httpStatus >= 500)) {
                         current.cachedTickets.firstOrNull {
                             it.passId.equals(query, ignoreCase = true) ||
                                 it.ticketCode.equals(query, ignoreCase = true) ||

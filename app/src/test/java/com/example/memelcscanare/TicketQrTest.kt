@@ -34,6 +34,25 @@ class TicketQrTest {
     }
 
     @Test
+    fun onlyDocumentMissOrPendingRegistrationRequiresTicket() {
+        val id = CeiReadResult("", "ID1", "Test Guest", "900101", "")
+        val state = CheckInUiState(state = CheckInState.DB_CHECK, ceiReadResult = id)
+        val missing = ValidateResult(false, false, "Missing", isHttpError = true, httpStatus = 404)
+        assertTrue(state.needsTicketQr(missing))
+        assertFalse(state.copy(ceiReadResult = null).needsTicketQr(missing))
+        assertFalse(state.copy(regTicketCode = "ABC").needsTicketQr(missing))
+        assertFalse(state.needsTicketQr(missing.copy(httpStatus = 503)))
+        val ticket = TicketInfo("P", "QR", "ID1", "Test", "1990-01-01", "ADULT_18_PLUS", "GA", "REGISTERED", 0)
+        val pending = ValidateResult(false, false, "Registered", ticket)
+        assertTrue(state.needsTicketQr(pending))
+        for (status in listOf("BLOCKED", "REFUNDED", "CHECKED_IN", "PRECHECKED")) {
+            assertFalse(state.needsTicketQr(pending.copy(ticket = ticket.copy(status = status))))
+        }
+        assertFalse(state.needsTicketQr(pending.copy(allowed = true)))
+        assertFalse(state.needsTicketQr(pending.copy(needsGuardian = true)))
+    }
+
+    @Test
     fun onlyUnmatchedLookupsOfferRegistration() {
         val missing = ValidateResult(false, false, "Ticket not found")
         assertTrue(missing.canRegister)

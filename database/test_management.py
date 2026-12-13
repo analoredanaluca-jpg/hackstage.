@@ -39,6 +39,38 @@ class ManagementTest(unittest.TestCase):
     def ticket(self, key="PASS-0001"):
         return next(t for t in self.client.get("/api/tickets").json() if t["pass_id"] == key)
 
+    def test_incremental_scanner_sync(self):
+        def sync(cursor):
+            result = self.client.get("/api/tickets", params={"since": cursor})
+            self.assertEqual(result.status_code, 200, result.text)
+            return result.json()
+
+        initial = sync("0")
+        self.assertTrue(initial["full"])
+        self.assertEqual(len(initial["tickets"]), 7)
+        self.assertNotIn("dob", initial["tickets"][0])
+        self.assertEqual(sync(initial["cursor"])["tickets"], [])
+        self.client.post("/api/validate", json={"query": "PASS-0001"})
+        self.assertEqual(sync(initial["cursor"])["cursor"], initial["cursor"])
+        self.assertEqual(self.client.post("/api/bind", json={
+            "format": 2, "capacity": 492, "pass_id": "PASS-0001", "wristband_uid": "04DE1234"}).status_code, 200)
+        bound = sync(initial["cursor"])
+        self.assertEqual(len(bound["tickets"][0]["band_digest"]), 32)
+        self.assertNotIn("_sealed", bound["tickets"][0])
+        self.assertFalse(bound["full"])
+        self.assertEqual([row["wristband_uid"] for row in bound["tickets"]], ["04DE1234"])
+        with self.db.transaction() as conn:
+            conn.execute("UPDATE wristbands SET state='LOST' WHERE pass_id='PASS-0001'")
+            conn.execute("UPDATE tickets SET full_name='Edited' WHERE pass_id='PASS-0002'")
+            conn.execute("DELETE FROM tickets WHERE pass_id='PASS-0003'")
+        edits = sync(bound["cursor"])
+        self.assertEqual(edits["deleted"], ["PASS-0003"])
+        self.assertEqual({row["pass_id"] for row in edits["tickets"]}, {"PASS-0001", "PASS-0002"})
+        self.assertTrue(any(row["band_state"] == "LOST" for row in edits["tickets"]))
+        self.assertTrue(sync("0" * 32 + "-1")["full"])
+        self.client.post("/admin/seed", json={"count": 1, "stage": "FRESH"})
+        self.assertEqual([row["status"] for row in sync(edits["cursor"])["tickets"]], ["FRESH"])
+
     def test_ticket_qr(self):
         before = self.ticket()
         result = self.client.get("/admin/tickets/PASS-0001/qr.png")
@@ -367,6 +399,26 @@ class ManagementTest(unittest.TestCase):
         self.client.put(route, json={"visited": False})
         self.assertEqual(self.ticket()["sponsor_bitmap"], 1)
         self.assertEqual(self.ticket("PASS-0002")["sponsor_bitmap"], 0)
+
+    def test_document_first_registration(self):
+        def lookup(query):
+            return self.client.post("/api/validate", json={"query": query, "document_only": True})
+        self.assertTrue(lookup("cei-880001").json()["allowed"])
+        for key in ("PASS-0001", "BP26-PRE-0001", "NEW-DOC"):
+            self.assertEqual(lookup(key).status_code, 404)
+        for key in ("CEI-880006", "CEI-880007"):
+            self.assertFalse(lookup(key).json()["allowed"])
+        self.assertTrue(lookup("CEI-880003").json()["needs_guardian"])
+        data = dict(require_issued=True, cei_ref="NEW-DOC", full_name="Test Guest", dob="2000-02-01")
+        for code in ("", "NO-SUCH-TICKET", "BP26-PRE-0001"):
+            r = self.client.post("/api/tickets/register", json=dict(data, ticket_code=code))
+            self.assertIn(r.status_code, (404, 409))
+        self.assertEqual(lookup("NEW-DOC").status_code, 404)
+        self.client.post("/admin/seed", json={"stage": "FRESH", "count": 1})
+        fresh = next(t for t in self.client.get("/api/tickets").json() if t["status"] == "FRESH")
+        data["ticket_code"] = fresh["ticket_code"]
+        self.assertTrue(self.client.post("/api/tickets/register", json=data).json()["claimed"])
+        self.assertTrue(lookup("NEW-DOC").json()["allowed"])
 
     def test_fresh_entry(self):
         c = self.client

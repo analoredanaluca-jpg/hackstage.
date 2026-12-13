@@ -76,12 +76,14 @@ object GateApiClient {
     suspend fun validate(
         baseUrl: String,
         query: String,
-        scanId: String = java.util.UUID.randomUUID().toString()
+        scanId: String = java.util.UUID.randomUUID().toString(),
+        documentOnly: Boolean = false
     ): ValidateResult = withContext(Dispatchers.IO) {
         val cleanUrl = normalizeBaseUrl(baseUrl)
         val payload = JSONObject().apply {
             put("query", query)
             put("scan_id", scanId)
+            put("document_only", documentOnly)
         }
 
         val response = postJson("$cleanUrl/api/validate", payload)
@@ -186,6 +188,7 @@ object GateApiClient {
             put("tier", tier.trim())
             put("guardian_verified", guardianVerified)
             put("ticket_code", ticketCode.trim())
+            put("require_issued", true)
             put("device_id", deviceId)
         }
 

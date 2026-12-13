@@ -52,7 +52,7 @@ to `.proxy` so that `.proxy/caddy.exe` exists. Append `--validate` to the proxy 
 
 ### Fresh QR tickets
 
-Choose **Seed data → Fresh · New attendee** to issue unassigned tickets. Each batch adds new codes. Open a Fresh ticket, generate its QR and scan it in **New attendee**. The first registration keeps the pass ID and code, attaches the document and moves the ticket to Prechecked. Existing named demo passes remain assigned.
+Choose **Seed data → Fresh · New attendee** to issue unassigned tickets. Each batch adds new codes. Open a Fresh ticket, generate its QR and scan it when prompted after checking the ID. The first registration keeps the pass ID and code, attaches the document and moves the ticket to Prechecked. Existing named demo passes remain assigned.
 
 ### Attendee desk
 
@@ -76,7 +76,7 @@ the physical band with the Android gate instead.
 
 The dashboard uses `POST /admin/tickets` for new attendees and `PUT /admin/tickets/{pass_id}`
 for edits. Duplicate identifiers and wristbands are rejected without saving a partial ticket.
-The Android `POST /api/tickets/register` endpoint still requires a document and creates prechecked tickets.
+Android sends `require_issued=true` to `POST /api/tickets/register`. Unknown codes are rejected. A Registered ticket still needs desk precheck.
 
 ### Other operations
 
@@ -161,3 +161,8 @@ include this certificate. The scanner endpoints are for private demo use only.
 
 Check logs with `journalctl --user -u hackstage-api -u hackstage-proxy -n 40`.
 Stop and disable with `systemctl --user disable --now hackstage-{proxy,api}.service`.
+
+
+## Incremental scanner deployment
+
+Back up the active SQLite database, then restart the API and HTTPS gate together. Startup installs the scanner_changes table and triggers for ticket and wristband edits. Each affected pass has one revision, including deleted pass IDs. The first request after API restart refreshes the full scanner snapshot. Unchanged requests return empty change lists. Never reseed a live event during an upgrade.

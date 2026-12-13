@@ -16,6 +16,7 @@ class TicketCacheTest {
     private val ticket = """{"pass_id":"PASS-1","ticket_code":"GA-1","cei_ref":"CEI-1","full_name":"Test Guest","tier":"GA","age_band":"ADULT_18_PLUS","guardian_verified":0,"status":"PRECHECKED","wristband_uid":null}"""
     @Volatile private var rows = "[$ticket]"
     @Volatile private var reply = 404
+    private val cursors = CopyOnWriteArrayList<String>()
     private val calls = CopyOnWriteArrayList<String>()
     private val scans = CopyOnWriteArrayList<org.json.JSONObject>()
     private val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
@@ -35,6 +36,7 @@ class TicketCacheTest {
             val payload = exchange.requestBody.use { it.readBytes() }
             if (route == "/api/validate") scans.add(org.json.JSONObject(payload.decodeToString()))
             val list = route == "/api/tickets"
+            if (list) cursors.add(exchange.requestURI.query.orEmpty())
             if (list && holdList) {
                 listStarted.countDown()
                 releaseList.await(5, TimeUnit.SECONDS)
@@ -198,6 +200,44 @@ class TicketCacheTest {
             assertEquals("PASS-$i", api.lookup(Lookup("cei-$i")).holder?.passId)
         }
         assertEquals(listOf("/api/tickets"), calls.toList())
+    }
+
+    @Test fun deltaSurvivesRestartAndDropsOldLookupKeys() {
+        val epoch = "a".repeat(32)
+        val second = ticket.replace("-1", "-2")
+        rows = """{"full":true,"cursor":"$epoch-1","tickets":[$ticket,$second],"deleted":[]}"""
+        assertTrue(api.sync())
+        val restarted = FestivalApi(api.server, cacheFile)
+        rows = """{"full":false,"cursor":"$epoch-1","tickets":[],"deleted":[]}"""
+        val original = cacheFile.readBytes()
+        assertTrue(restarted.sync())
+        assertArrayEquals(original, cacheFile.readBytes())
+        val replacement = ticket.replace("GA-1", "NEW").replace("PRECHECKED", "REFUNDED")
+        rows = """{"full":false,"cursor":"$epoch-2","tickets":[$replacement],"deleted":["PASS-2"]}"""
+        assertTrue(restarted.sync())
+        assertEquals(1, api.ticketCount)
+        assertEquals(ScanStatus.Denied, api.lookup(Lookup("NEW")).status)
+        assertEquals(ScanStatus.Unknown, api.lookup(Lookup("GA-1")).status)
+        assertEquals(ScanStatus.Unknown, api.lookup(Lookup("PASS-2")).status)
+        rows = """{"full":false,"cursor":"$epoch-3","tickets":[{}],"deleted":[]}"""
+        assertFalse(api.sync())
+        assertFalse(api.sync())
+        assertEquals(1, api.ticketCount)
+        assertEquals(listOf("since=0", "since=$epoch-1", "since=$epoch-1", "since=$epoch-2", "since=$epoch-2"), cursors)
+    }
+
+    @Test fun savedReceiptSchedulesUploadBeforeDisplayAndRespectsServerSwitch() = runBlocking {
+        var scheduled = false
+        val scanner = FestivalApi(api.server, cacheFile, onQueued = { scheduled = true })
+        assertTrue(scanner.sync())
+        scanner.scan(Lookup("GA-1"), offline = true, onMatch = { assertTrue(scheduled) }) {}
+        scanner.flushPending { false }
+        assertEquals(1, scanner.pendingCount)
+        assertTrue(scans.isEmpty())
+        reply = 200
+        scanner.flushPending()
+        assertEquals(0, scanner.pendingCount)
+        assertEquals(1, scans.size)
     }
 
     @Test fun hitsDoNotContactServer() {

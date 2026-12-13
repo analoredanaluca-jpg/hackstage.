@@ -7,7 +7,7 @@ Open the repository root in Android Studio. Check-in is the home screen. Choose 
 1. Install Android SDK 37 and use the included Gradle wrapper. The minimum device API level is 24.
 2. Run the debug build on an Android device. Use **Cod manual** for testing without NFC hardware.
 3. Tap the gear, set the festival API address, test the connection, and save. Use a trusted network for the debug HTTP endpoint. The release build expects HTTPS.
-4. Confirm the local ticket count before going offline. The cache survives restarts. Before clearing the snapshot at the end of the event, reconnect and keep the scanner open until pending counts drain. Check the last sync time and use **Sincronizează acum** to refresh and retry rejected receipts. Clearing the snapshot does not discard unsent receipts. Offline decisions can be stale and cannot confirm newly blocked or refunded tickets.
+4. Confirm the local ticket count before going offline. The cache survives restarts. Pending counts retry through WorkManager after leaving the scanner. Android may defer background jobs. Reopen the scanner for immediate recovery and check pending counts before clearing the snapshot at the end of the event. Check the last sync time and use **Sincronizează acum** to refresh and retry rejected receipts. Clearing the snapshot does not discard unsent receipts. Offline decisions can be stale and cannot confirm newly blocked or refunded tickets.
 
 From this directory on Windows, run ` .\gradlew.bat assembleDebug testDebugUnitTest`. On macOS or Linux, run `./gradlew assembleDebug testDebugUnitTest`.
 
@@ -29,7 +29,7 @@ Deploy the updated API and HTTPS gateway together. Without the repair endpoint, 
 
 ## Read an electronic ID
 
-1. Choose **Scan ID** or scan a ticket QR during registration. Frame the printed MRZ lines in the camera. The app checks the document number, birth date and expiry date against their check digits on the phone. **Quick Test MRZ** uses fictitious data and cannot unlock a real card.
+1. Choose **Scan ID**. The app looks up the document before asking for a ticket. A matching eligible prechecked ticket goes to review. For a new guest, scan an issued Fresh QR when prompted. Frame the printed MRZ lines in the camera. The app checks the document number, birth date and expiry date against their check digits on the phone. **Quick Test MRZ** uses fictitious data and cannot unlock a real card.
 2. When the NFC prompt appears, rest the phone’s NFC antenna over the ID and hold both still. The first authentication reply can take up to a minute. When no thumbnail is on file, keep the card in place while the portrait percentage advances. A saved thumbnail lets the app skip this step.
 3. If contact breaks, the reader starts one fresh NFC session using the same MRZ. Lift and replace the card if the phone is waiting for it. After a second interruption, choose **Retry NFC** to start again without the camera. If the printed values differ from the ones on screen, use **Rescan MRZ**. Ticket lookup runs after the chip read. A lookup error can be retried without reading the chip again.
 
@@ -61,3 +61,9 @@ python -c "from gate_proxy import configure_android, Path; configure_android('ha
 Open the gear, confirm the HTTPS address and tap **Salvează**. The app does not send a photo key. Deploy the updated API and HTTPS gateway together. An older gateway may reject photo requests even when its health check succeeds. Release builds use platform trust.
 
 See [API_HANDOFF.md](API_HANDOFF.md) for request examples, cache behavior, error codes, and seeded test cases.
+
+## Printed portraits for non-CEI check-in
+
+After scanning the MRZ or confirming a document manually, validate the ticket online. If the matching ticket has no photo, ask for consent and choose **Capture ID portrait**. Flip the ID if needed, frame only the printed photo and tap **Capture portrait**. Check the crop for glare, other faces and visible document text. Choose **Retake**, **Cancel** or **Save with consent**.
+
+The app detects the face locally and sends only the approved crop to the HTTPS ticket photo endpoint. It leaves existing photos intact. This step is optional and does not enroll a face template. Compare the guest with the original ID before continuing.

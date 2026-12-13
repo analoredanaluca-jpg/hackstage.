@@ -66,9 +66,44 @@ internal class TicketCache(private val file: File, private val server: String) {
 
     // Download and compression happen outside the publication lock. An open reader
     // can finish with the old file even while a replacement is being published.
-    fun refresh(download: () -> JSONArray): Boolean {
-        val revision = synchronized(lock) { generation }
-        val rows = download()
+    fun refresh(download: (String) -> String): Boolean {
+        val revision = synchronized(lock) { ++generation }
+        val previous = read { zip, _ ->
+            zip.getEntry("cursor")?.let { zip.getInputStream(it).bufferedReader().use { r -> r.readText() } }
+        }?.takeIf { cursorPattern.matches(it) }
+        val response = download(previous ?: "0")
+        // Older gateways ignore the query parameter and return a full array.
+        if (response.trimStart().startsWith("[")) return write(revision, JSONArray(response), null)
+
+        val batch = JSONObject(response)
+        val cursor = batch.getString("cursor")
+        if (!cursorPattern.matches(cursor)) throw JSONException("Invalid cursor")
+        val changes = batch.getJSONArray("tickets")
+        val deleted = batch.getJSONArray("deleted")
+        if (batch.getBoolean("full")) return write(revision, changes, cursor)
+        if (previous == null || cursor.substringBefore('-') != previous.substringBefore('-')) return false
+        if (cursor == previous && changes.length() == 0 && deleted.length() == 0) {
+            return synchronized(lock) { revision == generation && file.setLastModified(System.currentTimeMillis()) }
+        }
+        val baseline = read { zip, header ->
+            val entry = zip.getEntry("rows") ?: return@read null
+            val rows = zip.getInputStream(entry).bufferedReader().use { JSONArray(it.readText()) }
+            rows.takeIf { it.length() == header.count }
+        } ?: return false
+        val merged = LinkedHashMap<String, JSONObject>()
+        fun applyRows(rows: JSONArray) {
+            for (i in 0 until rows.length()) {
+                val row = rows.getJSONObject(i)
+                merged[row.getString("pass_id")] = row
+            }
+        }
+        applyRows(baseline)
+        for (i in 0 until deleted.length()) merged.remove(deleted.getString(i))
+        applyRows(changes)
+        return write(revision, JSONArray(merged.values), cursor)
+    }
+
+    private fun write(revision: Long, rows: JSONArray, cursor: String?): Boolean {
         val bucketCount = 1 + rows.length() / 64
         val groups = Array(bucketCount) { HashMap<String, ResultCard>() }
         fun add(key: String, card: ResultCard) {
@@ -107,6 +142,14 @@ internal class TicketCache(private val file: File, private val server: String) {
                 data.writeInt(rows.length())
                 data.writeInt(bucketCount)
                 zip.closeEntry()
+                if (cursor != null) {
+                    zip.putNextEntry(ZipEntry("cursor"))
+                    zip.write(cursor.toByteArray())
+                    zip.closeEntry()
+                    zip.putNextEntry(ZipEntry("rows"))
+                    zip.write(rows.toString().toByteArray())
+                    zip.closeEntry()
+                }
                 groups.forEachIndexed { index, entries ->
                     if (entries.isEmpty()) return@forEachIndexed
                     zip.putNextEntry(ZipEntry(index.toString()))
@@ -144,6 +187,7 @@ internal class TicketCache(private val file: File, private val server: String) {
     }
 
     companion object {
+        private val cursorPattern = Regex("[a-f0-9]{32}-[0-9]{1,19}")
         private val lock = Any()
         private var generation = 0L
     }

@@ -123,9 +123,12 @@ class MainActivity : ComponentActivity() {
     private val refreshRequests = Channel<Unit>(Channel.CONFLATED)
     private val retryScan = Channel<Unit>(Channel.CONFLATED)
     private var cachedCount by mutableStateOf<Int?>(null)
-    private val cacheFile by lazy { java.io.File(noBackupFilesDir, "tickets.zip") }
     private val routes = ScannerRoutes()
-    private val api get() = FestivalApi(preferences.getString("server", null) ?: DEFAULT_SERVER, cacheFile) { routes.client }
+    private val api get() = FestivalApi(
+        scannerServer, scannerCache,
+        onQueued = { ScanUploadWorker.schedule(applicationContext) },
+        route = { routes.client }
+    )
     private var rejected by mutableStateOf(0)
     private var pending by mutableStateOf(0)
     private var lastSync by mutableStateOf(0L)
@@ -204,6 +207,10 @@ class MainActivity : ComponentActivity() {
         syncFailed = false
         online = null
         syncJob = lifecycleScope.launch {
+            // Recover receipts from older builds or a process interrupted during scheduling.
+            if (withContext(Dispatchers.IO) { source.pendingCount > 0 }) {
+                ScanUploadWorker.schedule(applicationContext)
+            }
             var replay: Job? = null
             launch {
                 while (isActive) {

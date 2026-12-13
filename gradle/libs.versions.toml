@@ -7,18 +7,21 @@ espressoCore = "3.7.0"
 lifecycleRuntimeKtx = "2.6.1"
 activityCompose = "1.12.2"
 navigationEvent = "1.0.1"
+work = "2.10.5"
 kotlin = "2.2.10"
 composeBom = "2026.02.01"
 material3 = "1.5.0-alpha15"
 camerax = "1.5.2"
 mlkitBarcode = "17.3.0"
 mlkitText = "16.0.1"
+mlkitFace = "16.1.7"
 jmrtd = "0.7.42"
 scuba = "0.0.26"
 lifecycleViewmodelCompose = "2.8.7"
 coroutines = "1.9.0"
 
 [libraries]
+androidx-work-runtime = { module = "androidx.work:work-runtime", version.ref = "work" }
 androidx-navigationevent-compose = { module = "androidx.navigationevent:navigationevent-compose", version.ref = "navigationEvent" }
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
 junit = { group = "junit", name = "junit", version.ref = "junit" }
@@ -42,6 +45,7 @@ androidx-camera-lifecycle = { group = "androidx.camera", name = "camera-lifecycl
 androidx-camera-view = { group = "androidx.camera", name = "camera-view", version.ref = "camerax" }
 mlkit-barcode-scanning = { group = "com.google.mlkit", name = "barcode-scanning", version.ref = "mlkitBarcode" }
 mlkit-text-recognition = { group = "com.google.mlkit", name = "text-recognition", version.ref = "mlkitText" }
+mlkit-face-detection = { group = "com.google.mlkit", name = "face-detection", version.ref = "mlkitFace" }
 jmrtd = { group = "org.jmrtd", name = "jmrtd", version.ref = "jmrtd" }
 scuba-sc-android = { group = "net.sf.scuba", name = "scuba-sc-android", version.ref = "scuba" }
 kotlinx-coroutines-android = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-android", version.ref = "coroutines" }

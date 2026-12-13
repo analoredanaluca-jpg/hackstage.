@@ -22,7 +22,7 @@ python -m uvicorn api:app --host 127.0.0.1 --port 8000 --no-proxy-headers
 3. In a second terminal run `adb reverse tcp:8000 tcp:8000`. Open the gear menu, set **Adresă API** to `http://127.0.0.1:8000` and tap **Testează conexiunea**, then **Salvează**. The scanner shares this address. Remove the forwarding after the demo with `adb reverse --remove tcp:8000`.
 4. Choose **Ticket lookup** and enter PASS-0001. Confirm the photo check using a synthetic document, then hold a blank wristband against the phone until the write finishes.
 5. Return home and select **Wristband scanner**. Wait for sync, then tap the same band. The scanner resolves its physical UID to the active pass. Use Android Back to return.
-6. For a new registration choose **Register a guest**, scan [PASS-9999](test-qr/PASS-9999.png), then choose manual document checking. Use a unique synthetic document number, name and adult date of birth. Review the details and register. New QR values are ticket codes and the database allocates the canonical pass ID. Existing pass IDs and ticket codes require the matching document.
+6. In the dashboard choose **Seed data → Fresh**, open the new ticket and generate its QR. In the gate choose **Check a document manually** and enter a unique synthetic document number, name and adult date of birth. When prompted, scan the issued QR and confirm the details. A matching prechecked document goes straight to review.
 7. Try PASS-0003 for guardian verification, PASS-0006 for an already bound pass and PASS-0007 for a refund.
 
 ## Portraits

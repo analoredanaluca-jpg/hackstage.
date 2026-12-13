@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Hackstage · Festival operations</title>
+  <title>Hackstage · Mission Control</title>
   <link rel="stylesheet" href="/assets/dashboard.css">
   <script defer src="/assets/dashboard.js"></script>
 </head>
@@ -18,28 +18,38 @@
     </nav>
     <div class="group">Tools</div>
     <nav>
-      <button id="seed"><i data-icon="db"></i>Seed data</button>
+      <button id="seed"><i data-icon="db"></i>Demo tickets</button>
       <a href="/docs" target="_blank" rel="noopener"><i data-icon="code"></i>API docs<i data-icon="arrow"></i></a>
     </nav>
-    <div id="connection"><span class="dot"></span><span id="health">Connecting…</span></div>
+
   </aside>
   <main>
     <header>
       <strong><i data-icon="wave"></i>Beach, Please! 2026</strong>
       <span class="date"><i data-icon="calendar"></i><span id="date"></span></span>
+    <div id="connection"><span class="dot"></span><span id="health">Connecting…</span></div>
       <button class="icon" title="Refresh data" aria-label="Refresh data" id="refresh"><i data-icon="refresh"></i></button>
     </header>
     <div class="content">
-      <div class="line"><h1>Tickets</h1><button id="add" class="primary"></button></div>
+      <div class="line heading">
+        <div><small>Mission Control</small><h1>Tickets</h1></div>
+        <div class="actions"><button id="issue" class="secondary"><i data-icon="ticket"></i>New QR tickets</button>
+          <button id="add" class="primary"></button></div>
+      </div>
+      <section id="admission" hidden>
+        <div><strong id="summary"></strong><span id="activity"></span></div>
+        <progress id="progress" aria-label="Checked in as a share of all tickets"></progress>
+      </section>
       <section id="metrics"></section>
       <section class="panel">
         <div class="toolbar">
           <label class="search"><i data-icon="search"></i><input id="query" type="search" aria-label="Search tickets" placeholder="Search name, pass ID, code or CEI"></label>
           <select id="status" aria-label="Filter by status"></select>
           <select id="tier" aria-label="Filter by tier"></select>
+          <button id="clear" hidden>Clear filters</button>
         </div>
         <div class="scroll"><table><thead></thead><tbody></tbody></table></div>
-        <footer><span id="range"></span><span id="activity"></span><button class="icon" id="prev" aria-label="Previous page"><i data-icon="left"></i></button><button class="icon" id="next" aria-label="Next page"><i data-icon="right"></i></button></footer>
+        <footer><span id="range"></span><button class="icon" id="prev" aria-label="Previous page"><i data-icon="left"></i></button><button class="icon" id="next" aria-label="Next page"><i data-icon="right"></i></button></footer>
       </section>
     </div>
   </main>

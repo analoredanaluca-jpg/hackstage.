@@ -124,25 +124,30 @@ function ticketRow(t) {
   const initials=t.full_name.trim().split(/\s+/).slice(0,2).map(s=>s[0]).join("").toUpperCase();
   const color=[...t.pass_id].reduce((n,c)=>n+c.charCodeAt(0),0)%5;
   const bars=sponsors.length<=8?sponsors.map(s=>`<i class="${visited(t,s.bit)?"on":""}"></i>`).join(""):"";
-  const action=t.status==="REGISTERED"?"Precheck":t.status==="PRECHECKED"?"Check in":"";
+  const action=t.status==="FRESH"?"Show QR":t.status==="REGISTERED"?"Precheck":t.status==="PRECHECKED"?"Check in":"";
   return `<tr data-id="${esc(t.pass_id)}">
-    <td><button class="person"><span class="avatar c${color}">${esc(initials)}</span>${esc(t.full_name)}</button></td>
+    <td><button class="person"><span class="avatar c${color}">${t.status==="FRESH"?"#":esc(initials)}</span>${t.status==="FRESH"?"Fresh ticket":esc(t.full_name)}</button></td>
     <td class="mono">${esc(t.pass_id)}</td>
     <td><span class="tier ${esc(t.tier)}">${esc(t.tier)}</span></td>
     <td><span class="badge ${esc(t.status)}">${esc(statuses[t.status]||t.status)}</span></td>
     <td class="center">${t.scans_today}</td>
     <td><span class="visits">${bars}</span>${visits(t)} / ${sponsors.length}</td>
     <td class="end">${action && !t.wristband_uid?
-      `<button class="advance" aria-label="${action} ${esc(t.full_name)}">${action}${icon("right")}</button>`:icon("right")}</td></tr>`;
+      `<button class="${t.status==="FRESH"?"showQR":"advance"}" aria-label="${action} ${esc(t.pass_id)}">${action}${icon("right")}</button>`:icon("right")}</td></tr>`;
 }
 function render() {
   const isTickets=page==="Tickets", isEvents=page==="Event log";
   $("h1").textContent=page;
   $("#add").hidden=isEvents;
   $("#add").innerHTML=icon("plus")+(isTickets?"Add attendee":"Add sponsor");
-  $("#metrics").hidden=!isTickets;
+  $("#metrics").hidden=$("#issue").hidden=$("#admission").hidden=!isTickets;
+  $("#clear").hidden=!(search.value || $("#status").value || $("#tier").value);
+  const admitted=tickets.filter(t=>t.status==="CHECKED_IN").length;
+  $("#summary").textContent=admitted+" of "+tickets.length+" tickets checked in";
+  $("#progress").max=tickets.length || 1;
+  $("#progress").value=admitted;
   $("#metrics").innerHTML=[
-    ["","Total tickets","ticket"], ["REGISTERED","Registered","person"],
+    ["","Total tickets","ticket"], ["FRESH","Fresh","ticket"], ["REGISTERED","Registered","person"],
     ["PRECHECKED","Prechecked","scan"], ["CHECKED_IN","Checked in","check"]
   ].map(([value,label,glyph])=>{
     const n=value?tickets.filter(t=>t.status===value).length:tickets.length;
@@ -204,9 +209,23 @@ $("#metrics").onclick=event=>{
   const card=event.target.closest("[data-filter]");
   if(!card) return;
   $("#status").value=card.dataset.filter;
+  if(!card.dataset.filter) search.value=$("#tier").value="";
   offset=0;
   render();
 };
+$("#clear").onclick=()=>{
+  search.value=$("#tier").value=$("#status").value="";
+  offset=0;
+  render();
+  search.focus();
+};
+$("#issue").onclick=()=>$("#seed").click();
+document.addEventListener("keydown",event=>{
+  if(event.key!=="/" || dialog.open || event.ctrlKey || event.metaKey ||
+     event.target.matches("input,textarea,select")) return;
+  event.preventDefault();
+  search.select();
+});
 $("#prev").onclick=()=>{offset-=pageSize;render();};
 $("#next").onclick=()=>{offset+=pageSize;render();};
 $("#refresh").onclick=run(refresh);
@@ -236,11 +255,11 @@ function simpleForm(title,html,label,save) {
     notify(message);
   });
 }
-$("#seed").onclick=()=>simpleForm("Seed demo tickets",`
+$("#seed").onclick=()=>simpleForm("Create demo tickets",`
   <label>Number of tickets<input type="number" name="count" value="10" min="1" max="500" required></label>
   <label>Ticket type<select name="stage">${options({FRESH:"Fresh · New attendee",MIXED:"Mix of all three stages",...stages})}</select></label>
-  <p>Fresh creates new, unassigned QR tickets every time. Scan one in New attendee to link the first document.</p>
-  <p>Other types create sample attendees starting at DEMO-0001. Existing tickets are preserved.</p>`,"Seed data",async data=>{
+  <p>Fresh creates new, unassigned QR tickets every time. Check the guest’s ID first, then scan the QR when prompted.</p>
+  <p>Other types create sample attendees starting at DEMO-0001. Existing tickets are preserved.</p>`,"Create tickets",async data=>{
     const r=await request("/admin/seed","POST",{count:Number(data.count),stage:data.stage});
     if(data.stage==="FRESH") {
       page="Tickets";
@@ -394,7 +413,7 @@ function ticketDetail(t,advance=false) {
   });
   if(t.status==="FRESH") {
     const form=$("#edit");
-    form.innerHTML=`<p>Unassigned · Scan this QR in New attendee to register the guest.</p>
+    form.innerHTML=`<p>Unassigned · Check the ID first, then scan this QR when prompted.</p>
       <button type="button" class="danger" id="deleteUser">Remove fresh ticket</button>`;
     while(form.nextElementSibling) form.nextElementSibling.remove();
     $("#deleteUser").onclick=run(async()=>{
@@ -549,6 +568,8 @@ function ticketDetail(t,advance=false) {
 }
 $("tbody").onclick=event=>{
   const tr=event.target.closest("[data-id]");
-  if(tr) ticketDetail(tickets.find(ticket=>ticket.pass_id===tr.dataset.id),Boolean(event.target.closest(".advance")));
+  if(!tr) return;
+  ticketDetail(tickets.find(ticket=>ticket.pass_id===tr.dataset.id),Boolean(event.target.closest(".advance")));
+  if(event.target.closest(".showQR")) $("#generateQR")?.click();
 };
 poll();

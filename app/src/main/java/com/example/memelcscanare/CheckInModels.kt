@@ -138,3 +138,10 @@ internal fun CheckInUiState.afterPhotoMatch(template: ByteArray? = null): CheckI
         ceiReadResult = ceiReadResult?.copy(portrait = null)
     )
 }
+
+// Only a confirmed document miss starts registration. A denial or outage is not a miss.
+internal fun CheckInUiState.needsTicketQr(result: ValidateResult): Boolean =
+    state == CheckInState.DB_CHECK && ceiReadResult != null && regTicketCode.isBlank() &&
+        !result.fromCache && !result.needsGuardian && !result.allowed &&
+        (result.canRegister || (result.ticket?.status == "REGISTERED" &&
+            result.ticket.wristbandUid == null && !result.isHttpError))

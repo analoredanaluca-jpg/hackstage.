@@ -15,7 +15,6 @@ import com.example.memelcscanare.isFaceRecord
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
-import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
 import java.io.File
@@ -105,12 +104,16 @@ private class ServerError(val code: Int = 0) : IOException()
 internal class FestivalApi(
     val server: String,
     private val cacheFile: File? = null,
+    private val onQueued: () -> Unit = {},
     private val route: () -> OkHttpClient = { gateClient }
 ) {
     private val cache = cacheFile?.let { TicketCache(it, server) }
     private val queue = cacheFile?.let { ScanQueue(it, server) }
     val rejectedCount get() = queue?.rejectedCount() ?: 0
-    fun retryRejected() = queue?.retryRejected()
+    fun retryRejected() {
+        queue?.retryRejected()
+        if (pendingCount > 0) onQueued()
+    }
     val pendingCount get() = queue?.size() ?: 0
     val lastSync get() = cacheFile?.lastModified() ?: 0L
     val ticketCount get() = cache?.count()
@@ -118,8 +121,8 @@ internal class FestivalApi(
 
     @Synchronized
     fun sync(): Boolean = try {
-        requireNotNull(cache).refresh {
-            JSONArray(request("/api/tickets") ?: throw ServerError())
+        requireNotNull(cache).refresh { cursor ->
+            request("/api/tickets?since=$cursor") ?: throw ServerError()
         }
     } catch (_: IOException) {
         false
@@ -130,7 +133,7 @@ internal class FestivalApi(
     }
 
     private fun request(path: String, body: JSONObject? = null): String? {
-        val timeout = when (path) {
+        val timeout = when (path.substringBefore('?')) {
             "/api/tickets" -> 10000
             else -> 3500
         }
@@ -172,7 +175,11 @@ internal class FestivalApi(
             return result
         }
         val scan = PendingScan(scanId, holder.passId, System.currentTimeMillis() / 1000)
-        val saved = withContext(Dispatchers.IO) { queue?.save(scan) == true }
+        val saved = withContext(Dispatchers.IO) {
+            val persisted = queue?.save(scan) == true
+            if (persisted) onQueued()
+            persisted
+        }
         val match = result.copy(queued = saved)
         onMatch(match)
         if (offline && saved) return match
@@ -202,9 +209,10 @@ internal class FestivalApi(
         }
     }
 
-    suspend fun flushPending() = withContext(Dispatchers.IO) {
+    suspend fun flushPending(continueUpload: () -> Boolean = { true }) = withContext(Dispatchers.IO) {
         for (scan in queue?.pending().orEmpty()) {
             ensureActive()
+            if (!continueUpload()) break
             if (send(scan) == null && queue?.contains(scan) == true) break
         }
     }

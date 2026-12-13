@@ -67,9 +67,10 @@ internal suspend fun loadPhotos(
     passId: String,
     chipData: ByteArray? = null,
     mayStore: Boolean = false,
-    client: OkHttpClient = gateClient
+    client: OkHttpClient = gateClient,
+    printed: Bitmap? = null
 ): Photos = withContext(Dispatchers.IO) {
-    val chip = try {
+    val chip = printed ?: try {
         chipData?.let { decodePortrait(context, it, true) }
     } catch (e: CancellationException) {
         throw e
@@ -145,15 +146,30 @@ internal fun CheckInUiState.canEnrollFace() = validateResult?.supportsFace == tr
     apiBaseUrl.startsWith("https://") && canStorePortrait()
 
 @Composable
-internal fun PortraitReview(state: CheckInUiState, onMatch: (ByteArray?) -> Unit, onCancel: () -> Unit) {
+internal fun PortraitReview(
+    state: CheckInUiState,
+    onMatch: (ByteArray?) -> Unit,
+    onCancel: () -> Unit,
+    cameraGranted: Boolean = false,
+    requestCamera: () -> Unit = {}
+) {
     val ticket = state.validateResult?.ticket
     val chip = state.ceiReadResult?.portrait
     val context = LocalContext.current.applicationContext
     val server = state.apiBaseUrl.trim().trimEnd('/')
+    var printed by remember(server, ticket?.passId, state.ceiReadResult) { mutableStateOf<Bitmap?>(null) }
+    var capturing by remember(server, ticket?.passId, state.ceiReadResult) { mutableStateOf(false) }
+    if (capturing && cameraGranted && state.canCapturePrintedPortrait()) {
+        PrintedIdPortrait(onCancel = { capturing = false }, onApprove = {
+            printed = it
+            capturing = false
+        })
+    }
     var attempt by remember { mutableIntStateOf(0) }
-    val photos by produceState<Photos?>(null, chip, ticket, server, attempt) {
+    val photos by produceState<Photos?>(null, chip, ticket, server, attempt, printed) {
         value = null
-        value = loadPhotos(context, server, ticket?.passId.orEmpty(), chip, state.canStorePortrait())
+        value = loadPhotos(context, server, ticket?.passId.orEmpty(), chip, state.canStorePortrait(),
+            printed = printed?.takeIf { state.canCapturePrintedPortrait() })
     }
     val review = state.state == CheckInState.PHOTO_REVIEW
     val scope = rememberCoroutineScope()
@@ -183,6 +199,12 @@ internal fun PortraitReview(state: CheckInUiState, onMatch: (ByteArray?) -> Unit
                 OutlinedButton(enabled = !busy, onClick = { attempt++ }) { Text("Retry photo sync") }
             }
             if (review) {
+                if (state.canCapturePrintedPortrait() && image == null && !result.failed && printed == null) {
+                    Text("With the guest’s consent, turn the ID to the photo side.")
+                    Button(onClick = {
+                        if (cameraGranted) capturing = true else requestCamera()
+                    }) { Text(if (cameraGranted) "Capture ID portrait" else "Allow camera for ID portrait") }
+                }
                 Text("Compare the attendee with the original ID and the available photo before issuing a wristband.")
                 if (state.canEnrollFace() && image != null && available) {
                     val source = if (result.chip != null) "ID chip" else "saved ticket photo"

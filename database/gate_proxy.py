@@ -81,6 +81,11 @@ def gateway(network):
                 raise HTTPException(413)
             body.extend(part)
         headers = {"Content-Type": request.headers.get("content-type", "application/json")}
+        if path == "/api/tickets" and "since" in request.query_params:
+            cursor = request.query_params["since"]
+            if not re.fullmatch(r"0|[a-f0-9]{32}-[0-9]{1,19}", cursor):
+                raise HTTPException(400, "Invalid sync cursor")
+            path += "?since=" + cursor
         transport = None
         target = UPSTREAM
         if photo:

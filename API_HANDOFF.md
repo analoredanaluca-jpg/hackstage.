@@ -1,6 +1,6 @@
 ﻿# Festival Central DB API handoff for the Android scanner
 
-The default gate is `https://hackstage-gate.local:8443`. Each recognized ticket or band scan uses `POST /api/validate`, including cache hits. This changes **Scans Today** on the ticket. Only binding changes check-in status. Retries reuse a UUID in `scan_id` for deduplication on the updated API. A cached match remains visible offline with an unconfirmed count. For cached matches and band lookups, the scanner persists a receipt before showing a result. It retries unconfirmed counts while the scanner is open, including after app restart. Binding and check-in are never replayed.
+The default gate is `https://hackstage-gate.local:8443`. Each recognized ticket or band scan uses `POST /api/validate`, including cache hits. This changes **Scans Today** on the ticket. Only binding changes check-in status. Retries reuse a UUID in `scan_id` for deduplication on the updated API. A cached match remains visible offline with an unconfirmed count. For cached matches and band lookups, the scanner persists a receipt before showing a result. While open, the scanner retries unconfirmed counts after a successful health check. WorkManager also schedules a unique upload with a 15-second initial delay and exponential backoff. It uses only the currently configured server’s queue and can run on a private LAN without internet. Binding and check-in are never replayed.
 
 Receipts are private to the configured server URL and contain a UUID, pass ID and Unix timestamp in seconds. Clearing the ticket snapshot leaves receipts intact. Deploy the updated API before the APK so replay uses the original Europe/Bucharest date. Older servers may count on the upload date. The new API accepts `scanned_at` with `scan_id` up to seven days back or five minutes ahead. Keep device clocks synchronized. HTTP 404, 409 and 422 move a receipt to the rejected list. **Sincronizează acum** retries rejected receipts with the same IDs. Successful responses report today's total, even for an earlier scan.
 
@@ -38,9 +38,13 @@ The saved address in Android SharedPreferences (file `scanner`, key `server`) ta
 
 The gateway forwards this request to the same API process that signs initial bindings. Keep the signing secret stable across restarts. Limit gateway access to trusted gate devices. Test repairs with synthetic tickets and spare writable bands.
 
+## Incremental scanner sync
+
+Request `GET /api/tickets?since=0` for the first snapshot. Pass the returned opaque cursor as `since` on subsequent requests. A response contains `cursor`, `full`, `tickets` and `deleted` pass IDs. Replace the snapshot on full responses, including after API restarts. Otherwise remove deleted IDs and replace each changed pass before rebuilding the lookup index. Publish the cursor and data together. The server omits photos, birth dates and scan totals from this feed. Unversioned requests still return the dashboard array, which older gateways may also return to a sync request.
+
 ## Compressed device storage
 
-[TicketCache.kt](app/src/main/java/com/example/scannermemelc/TicketCache.kt) indexes the full `GET /api/tickets` response by pass ID, ticket code, CEI reference and physical wristband UID. The v2 snapshot also stores the server’s `band_digest` on band entries. RAW scans must match the hardware UID, pass and signed prefix digest. Older snapshots still serve legacy reads while a missing or stale digest causes a live lookup. The app stores lookup keys, display fields and decisions in a compressed ZIP file under the private Android no-backup directory. Each lookup reads the compressed bucket for the requested key. A temporary file replaces the previous snapshot only after a complete refresh. The snapshot survives app restarts and is ignored if the configured server differs from the one in the file. Compression does not provide encryption.
+[TicketCache.kt](app/src/main/java/com/example/scannermemelc/TicketCache.kt) indexes the merged ticket snapshot by pass ID, ticket code, CEI reference and physical wristband UID. The v2 snapshot also stores the server’s `band_digest` on band entries. RAW scans must match the hardware UID, pass and signed prefix digest. Older snapshots still serve legacy reads while a missing or stale digest causes a live lookup. The app stores lookup keys, display fields and decisions in a compressed ZIP file under the private Android no-backup directory. Each lookup reads the compressed bucket for the requested key. A temporary file replaces the previous snapshot only after a complete refresh. The snapshot survives app restarts and is ignored if the configured server differs from the one in the file. Compression does not provide encryption.
 
 Open the gear and select **Șterge cache-ul de bilete** to delete the local snapshot after confirmation. This leaves the server and settings untouched. Direct server lookups stay available. Automatic downloads pause until **Reia sincronizarea**, a server change or app restart.
 
@@ -142,3 +146,8 @@ Gate and QuestsApp compile [the same codec](shared/RawBand.kt). Write **one TNF_
 Use **Brand scans** with a provisioned sponsor bit. Each stamp checks the active binding via snapshot or API, sets the bit and verifies the new card. Stamps remain local to the band. Repair combines stored and on-card visit bits and never clears a valid stamp. Freeze the sponsor mapping while bands circulate.
 
 Upgrade old cards through **Repair wristband** before editing or stamping. Repair confirms the physical UID, pass and original records on the second tap. It preserves profile, points and other supported records. Never overwrite unreadable user data to force migration.
+
+
+## Document-first check-in
+
+Deploy the updated API before the gate app. For ID scans send `document_only: true` to `POST /api/validate` to match only the document reference. A miss prompts for a ticket. Manual ticket searches retain the combined lookup. The gate sends `require_issued: true` on registration to reject unknown codes. Fresh tickets can be claimed once. Registration does not override admission restrictions.

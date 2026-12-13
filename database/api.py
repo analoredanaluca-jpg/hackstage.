@@ -1,3 +1,4 @@
+from contextlib import closing
 import json
 import time
 import uuid
@@ -45,6 +46,7 @@ class RepairRequest(BaseModel):
 
 class ValidateRequest(BaseModel):
     query: str
+    document_only: bool = False
     scan_id: uuid.UUID | None = None
     scanned_at: int | None = None
 
@@ -89,8 +91,50 @@ def health():
     return {"ok": True}
 
 
+# Restarting the API invalidates old cursors, including after a database restore.
+SYNC_EPOCH = uuid.uuid4().hex
+
+
+def scanner_changes(since: str):
+    epoch, _, value = since.partition("-")
+    with closing(get_connection()) as conn:
+        conn.execute("BEGIN")
+        latest = conn.execute("SELECT COALESCE(MAX(revision), 0) FROM scanner_changes").fetchone()[0]
+        cursor = f"{SYNC_EPOCH}-{latest}"
+        start = int(value) if epoch == SYNC_EPOCH and value.isascii() and value.isdigit() and len(value) <= 19 else -1
+        full = not 0 <= start <= latest
+        fields = """
+            t.pass_id, t.ticket_code, t.cei_ref, t.full_name, t.tier, t.status, t.age_band,
+            t.guardian_verified, w.wristband_uid, w.state AS band_state,
+            (SELECT sealed FROM band_faces f WHERE f.pass_id=t.pass_id
+             AND f.wristband_uid=w.wristband_uid) AS _sealed
+        """
+        if full:
+            rows = conn.execute(f"""
+                SELECT {fields} FROM tickets t LEFT JOIN wristbands w USING(pass_id)
+            """)
+        else:
+            rows = conn.execute(f"""
+                SELECT c.pass_id AS changed_id, {fields}
+                FROM scanner_changes c LEFT JOIN tickets t ON t.pass_id=c.pass_id
+                LEFT JOIN wristbands w ON w.pass_id=t.pass_id WHERE c.revision>?
+            """, (start,))
+        tickets, deleted = [], []
+        key = raw_band.signing_key(conn)
+        for row in rows:
+            if row["pass_id"] is None:
+                deleted.append(row["changed_id"])
+            else:
+                ticket = raw_band.profile(key, row)
+                ticket.pop("changed_id", None)
+                tickets.append(ticket)
+        return {"cursor": cursor, "full": full, "tickets": tickets, "deleted": deleted}
+
+
 @app.get("/api/tickets")
-def list_tickets():
+def list_tickets(since: str | None = None):
+    if since is not None:
+        return scanner_changes(since)
     conn = get_connection()
     rows = conn.execute(
         """
@@ -140,8 +184,9 @@ def validate_ticket(req: ValidateRequest):
             SELECT t.*, w.wristband_uid
             FROM tickets t
             LEFT JOIN wristbands w ON w.pass_id = t.pass_id
-            WHERE UPPER(t.pass_id) = ? OR UPPER(t.ticket_code) = ? OR UPPER(t.cei_ref) = ?
-            """, (q, q, q),
+            WHERE UPPER(t.cei_ref) = ? OR
+                (? = 0 AND (UPPER(t.pass_id) = ? OR UPPER(t.ticket_code) = ?))
+            """, (q, req.document_only, q, q),
         ).fetchone()
         if not row:
             raise HTTPException(404, "Ticket, pass_id, or CEI not found")
@@ -377,6 +422,7 @@ class RegisterMockTicketRequest(BaseModel):
     tier: str = "GA"  # GA | VIP | BACKSTAGE
     guardian_verified: bool = True
     ticket_code: str | None = None
+    require_issued: bool = False
     device_id: str = "ONBOARDING-DESK"
 
 
@@ -421,7 +467,11 @@ def register_mock_ticket(req: RegisterMockTicketRequest):
             if matched:
                 if (matched["cei_ref"] or "").upper() != cei_clean:
                     raise HTTPException(409, "This ticket belongs to a different document")
+                if req.require_issued and matched["status"] == "REGISTERED":
+                    raise HTTPException(409, "Ticket matched. Complete precheck at the desk before continuing.")
                 return {"ok": True, "created": False, "ticket": dict(matched)}
+        if req.require_issued:
+            raise HTTPException(404, "Ticket not issued. Scan a valid ticket QR.")
         # Return existing ticket if this CEI is already registered
         existing = conn.execute(
             """
