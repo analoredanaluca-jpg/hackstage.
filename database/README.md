@@ -80,6 +80,8 @@ Android sends `require_issued=true` to `POST /api/tickets/register`. Unknown cod
 
 ### Other operations
 
+- To repeat check-in on a test ticket, open a checked-in guest and confirm **Reset to Prechecked**. The local dashboard calls `POST /admin/tickets/{pass_id}/reset-checkin` with the displayed wristband UID and check-in time. It clears the time and unlinks the band, including band-specific keys and profile fields. Ticket identity, photo, embedding, scan counts and sponsor visits remain. Refresh offline scanners. The physical band still holds its data. Use a blank band or clear the old one in Gate before reuse.
+
 - To delete a user, open their ticket and select **Remove user**. Confirming deletes their ticket, wristband link, ID files, scan totals, sponsor visits and quest completions. Linked event rows keep their sequence, type, device and timestamp. Their pass ID, wristband ID and payload are cleared. Automatic registration does not reuse deleted pass numbers.
 - Under **Sponsors**, choose **Remove** on the sponsor's row. Confirming clears that bit from every ticket and detaches the sponsor from its quests. Quests, completions and other sponsor bits stay intact. The freed bit can be assigned again.
 - Both actions are permanent in the working database. The corresponding local routes are `DELETE /admin/tickets/{pass_id}` and `DELETE /admin/sponsors/{bit}`. The dashboard sends `expected_created_at` and `expected_name` respectively to detect stale records.

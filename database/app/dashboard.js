@@ -463,12 +463,13 @@ function ticketDetail(t,advance=false) {
     const current=tickets.find(row=>row.pass_id===t.pass_id);
     const warning=$("#ticketUpdate");
     const sponsorChange=JSON.stringify(sponsorNames)!==JSON.stringify(sponsors.map(s=>[s.bit,s.name]));
-    const edited=current && ["full_name","status","tier","guardian_verified","wristband_uid","band_state"]
+    const edited=current && ["full_name","status","tier","guardian_verified","wristband_uid","band_state","checked_in_at"]
       .some(key=>current[key]!==t[key]);
     warning.hidden=Boolean(current && !edited && !sponsorChange);
     warning.textContent=!current?"This ticket was removed. Close this window.":
       "Details changed elsewhere. Reopen this ticket before editing.";
     $("#saveEdit").disabled=!current || edited;
+    if($("#resetCheckin")) $("#resetCheckin").hidden=!current || edited;
     if(!current) return;
     showEncoding(current);
     $("#scans").textContent=counts(current);
@@ -482,9 +483,20 @@ function ticketDetail(t,advance=false) {
       <p>${esc(t.ticket_code)}${t.cei_ref?" · "+esc(t.cei_ref):""} · Born ${esc(t.dob)}</p>
       ${t.wristband_uid?`<p>Band ${esc(t.wristband_uid)} · ${esc(t.band_state)}
         ${t.checked_in_at?" · Checked in "+new Date(t.checked_in_at*1000).toLocaleString("en-GB",{timeZone:zone}):""}</p>`:""}
+      ${t.status==="CHECKED_IN"?`<button type="button" class="secondary" id="resetCheckin">Reset to Prechecked</button>`:""}
       ${attendeeFields(t)}
       <div class="line"><button type="button" class="danger" id="deleteUser">${icon("trash")}Remove user</button>
         <button class="primary" id="saveEdit">Save ticket</button></div>`;
+    if($("#resetCheckin")) $("#resetCheckin").onclick=run(async()=>{
+      const band=t.wristband_uid?`Unlink band ${t.wristband_uid} on the server. Its NFC data will remain until you clear it in Gate.`:"Clear the check-in time.";
+      if(!confirm(`Reset ${t.full_name} (${t.pass_id}) to Prechecked?\n\n${band} The ticket, ID, photo, embedding, scan history and sponsor visits will stay on file.`)) return;
+      await request(base+"/reset-checkin","POST",{
+        expected_wristband_uid:t.wristband_uid,expected_checked_in_at:t.checked_in_at
+      });
+      dialog.close();
+      await refresh();
+      notify("Reset to Prechecked. Refresh offline scanners before testing.");
+    });
     $("#deleteUser").onclick=removeUser;
     setupBand($("#edit"),t);
   }

@@ -225,6 +225,32 @@ def edit_ticket(pass_id: str, data: TicketEdit):
     return {"ok": True}
 
 
+class CheckInReset(BaseModel):
+    expected_wristband_uid: str | None
+    expected_checked_in_at: int | None
+
+
+@router.post("/tickets/{pass_id}/reset-checkin")
+def reset_checkin(pass_id: str, data: CheckInReset):
+    with transaction() as conn:
+        row = conn.execute("""
+            SELECT t.status, t.checked_in_at, w.wristband_uid FROM tickets t
+            LEFT JOIN wristbands w USING(pass_id) WHERE t.pass_id=?
+        """, (pass_id,)).fetchone()
+        if not row:
+            raise HTTPException(404, "Unknown pass.")
+        if (row["status"] != "CHECKED_IN" or row["checked_in_at"] != data.expected_checked_in_at
+                or row["wristband_uid"] != data.expected_wristband_uid):
+            raise HTTPException(409, "Check-in changed. Reopen the ticket before resetting.")
+        # Cascades remove the band keys and staged payload. Keep ticket identity and history.
+        conn.execute("DELETE FROM wristbands WHERE pass_id=?", (pass_id,))
+        conn.execute("UPDATE tickets SET status='PRECHECKED', checked_in_at=NULL WHERE pass_id=?",
+                     (pass_id,))
+        record_event(conn, "CHECKIN_RESET", pass_id, "DASHBOARD",
+                     {"from": "CHECKED_IN", "to": "PRECHECKED"}, row["wristband_uid"])
+    return {"ok": True, "status": "PRECHECKED"}
+
+
 @router.delete("/tickets/{pass_id}")
 def delete_ticket(pass_id: str, expected_created_at: int | None = None, fresh_only: bool = False):
     with transaction() as conn:

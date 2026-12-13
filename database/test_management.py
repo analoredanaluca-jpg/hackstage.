@@ -747,6 +747,36 @@ class ManagementTest(unittest.TestCase):
         self.assertIn("directional-scans", body["capabilities"])
         self.assertIn("printed-portraits", body["capabilities"])
 
+    def test_dashboard_reset_checkin(self):
+        c = self.client
+        form = self.queue_fixture()
+        pid = form["pass_id"]
+        path = f"/admin/tickets/{pid}/reset-checkin"
+        uid = "04AA11BB"
+        bind = dict(form, wristband_uid=uid, format=2, capacity=492)
+        self.assertEqual(c.post("/api/band/raw-face-bind", json=bind).status_code, 200)
+        scan = dict(pass_id=pid, direction="IN", scan_id="fba04f20-565d-4717-9e45-000000000001")
+        self.assertEqual(c.post("/api/scans", json=scan).status_code, 200)
+        before = self.ticket(pid)
+        reset = dict(expected_wristband_uid=uid, expected_checked_in_at=before["checked_in_at"])
+        self.assertEqual(c.post(path, json=reset, headers={"X-Festival-Admin":"0"}).status_code, 403)
+        for stale in (dict(expected_wristband_uid="OTHER"), dict(expected_checked_in_at=0)):
+            self.assertEqual(c.post(path, json=dict(reset, **stale)).status_code, 409)
+        self.assertEqual(self.ticket(pid), before)
+        self.assertEqual(c.post(path, json=reset).status_code, 200)
+        self.assertEqual(c.post(path, json=reset).status_code, 409)
+        after = self.ticket(pid)
+        self.assertEqual(after["status"], "PRECHECKED")
+        self.assertIsNone(after["checked_in_at"])
+        self.assertIsNone(after["wristband_uid"])
+        self.assertFalse(after["face_bound"])
+        self.assertTrue(after["has_thumbnail"] and after["has_fingerprint"])
+        self.assertEqual(after["scans_today"], 1)
+        self.assertEqual(after["cei_ref"], before["cei_ref"])
+        self.assertEqual(c.get("/api/band/"+uid).status_code, 404)
+        self.assertEqual(c.get("/admin/events").json()[0]["event_type"], "CHECKIN_RESET")
+        self.assertEqual(c.post("/api/band/raw-face-bind", json=bind).status_code, 200)
+
     def test_clear_band_allows_reencoding_new_pass(self):
         c = self.client
         uid = "04A1B2C3D4"
