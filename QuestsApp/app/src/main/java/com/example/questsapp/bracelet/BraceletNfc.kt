@@ -20,7 +20,8 @@ import java.nio.charset.Charset
 const val POINTS_MIME_TYPE = "application/vnd.questsapp.points"
 
 sealed interface BraceletRead {
-    data class Points(val points: Int, val tagId: String) : BraceletRead
+    /** Brățara a fost citită. [points] e null dacă pe ea nu sunt puncte (se poate totuși personaliza). */
+    data class Scanned(val tagId: String, val points: Int?, val customization: WristbandCustomization) : BraceletRead
     data class Error(val message: String) : BraceletRead
 }
 
@@ -61,7 +62,7 @@ enum class NfcAvailability { AVAILABLE, DISABLED, UNSUPPORTED }
  * Citește brățara în "reader mode": cât timp e activ, aplicația primește direct tag-urile NFC
  * (fără să se deschidă altă aplicație). Se pornește în onResume și se oprește în onPause.
  */
-class BraceletReader(private val activity: Activity, private val onRead: (BraceletRead) -> Unit) {
+class BraceletReader(private val activity: Activity, private val onTag: (Tag) -> Unit) {
     private val adapter: NfcAdapter? = NfcAdapter.getDefaultAdapter(activity)
 
     fun availability(): NfcAvailability = when {
@@ -75,37 +76,31 @@ class BraceletReader(private val activity: Activity, private val onRead: (Bracel
         if (!a.isEnabled) return
         val flags = NfcAdapter.FLAG_READER_NFC_A or NfcAdapter.FLAG_READER_NFC_B or
             NfcAdapter.FLAG_READER_NFC_F or NfcAdapter.FLAG_READER_NFC_V
-        a.enableReaderMode(activity, ::onTag, flags, null)
+        // onTag rulează pe un thread NFC (nu pe UI): acolo se citește / scrie brățara.
+        a.enableReaderMode(activity, { tag -> onTag(tag) }, flags, null)
     }
 
     fun stop() {
         adapter?.disableReaderMode(activity)
     }
+}
 
-    /** Rulează pe un thread NFC; rezultatul se trimite pe UI thread. */
-    private fun onTag(tag: Tag) {
-        val result = read(tag)
-        activity.runOnUiThread { onRead(result) }
-    }
-
-    private fun read(tag: Tag): BraceletRead {
-        val tagId = tag.id.joinToString(":") { "%02X".format(it) }
-        val ndef = Ndef.get(tag)
-            ?: return BraceletRead.Error("This chip isn't a valid wristband (no NDEF data).")
-        return try {
-            ndef.connect()
-            val message = ndef.ndefMessage ?: ndef.cachedNdefMessage
-            BraceletParser.parsePoints(message)
-                ?.let { BraceletRead.Points(it, tagId) }
-                ?: BraceletRead.Error("No points found on this wristband. It probably hasn't been activated yet.")
-        } catch (e: TagLostException) {
-            BraceletRead.Error("Hold your phone against the wristband until the read finishes.")
-        } catch (e: IOException) {
-            BraceletRead.Error("Couldn't read the wristband. Please try again.")
-        } catch (e: FormatException) {
-            BraceletRead.Error("The data on the wristband is corrupted.")
-        } finally {
-            runCatching { ndef.close() }
-        }
+/** Citește brățara: punctele (dacă sunt) și personalizarea existentă. Apelează de pe thread-ul NFC. */
+fun readWristband(tag: Tag): BraceletRead {
+    val tagId = tag.id.joinToString(":") { "%02X".format(it) }
+    val ndef = Ndef.get(tag)
+        ?: return BraceletRead.Error("This chip isn't a valid wristband (no NDEF data).")
+    return try {
+        ndef.connect()
+        val message = ndef.ndefMessage ?: ndef.cachedNdefMessage
+        BraceletRead.Scanned(tagId, BraceletParser.parsePoints(message), WristbandRecords.readCustomization(message))
+    } catch (e: TagLostException) {
+        BraceletRead.Error("Hold your phone against the wristband until the read finishes.")
+    } catch (e: IOException) {
+        BraceletRead.Error("Couldn't read the wristband. Please try again.")
+    } catch (e: FormatException) {
+        BraceletRead.Error("The data on the wristband is corrupted.")
+    } finally {
+        runCatching { ndef.close() }
     }
 }
