@@ -33,6 +33,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onSizeChanged
+import com.example.questsapp.R
+import com.example.questsapp.ui.BACKDROP_HEIGHT
+import com.example.questsapp.ui.PhotoBackdrop
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -68,6 +74,9 @@ import com.example.questsapp.ui.SectionTitle
 import kotlinx.coroutines.delay
 import org.koin.androidx.compose.koinViewModel
 
+/** Cât de vizibilă e poza de fundal (poza de la Rewards e de noapte, întunecată, deci poate fi mai opacă). */
+private const val REWARDS_BACKDROP_ALPHA = 0.24f
+
 @Composable
 fun RewardsScreen(
     onBack: () -> Unit,
@@ -84,12 +93,36 @@ fun RewardsScreen(
         }
     }
 
+    val listState = rememberLazyListState()
+    var headerPx by remember { mutableStateOf(0) }
+
     Box(Modifier.fillMaxSize()) {
+        // Poza de fundal sus: urcă odată cu lista și dispare după ce header-ul iese din ecran.
+        PhotoBackdrop(
+            R.drawable.bg_rewards,
+            alpha = REWARDS_BACKDROP_ALPHA,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(BACKDROP_HEIGHT)
+                .graphicsLayer {
+                    val off = listState.firstVisibleItemScrollOffset.toFloat()
+                    translationY = when (listState.firstVisibleItemIndex) {
+                        0 -> -off
+                        1 -> -(headerPx + off)
+                        else -> -size.height
+                    }
+                },
+        )
         LazyColumn(
             Modifier.fillMaxSize(),
+            state = listState,
             contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 56.dp),
         ) {
-            item { RewardsHeader(state, onBack, onOpenVouchers) }
+            item {
+                Column(Modifier.onSizeChanged { headerPx = it.height }) {
+                    RewardsHeader(state, onBack, onOpenVouchers)
+                }
+            }
             item {
                 FilterRow(state.filter, vm::setFilter)
                 Spacer(Modifier.height(18.dp))

@@ -1,6 +1,7 @@
 package com.example.questsapp.ui
 
 import androidx.compose.foundation.background
+import com.example.questsapp.R
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -30,6 +31,9 @@ import java.time.Duration
 import java.time.LocalDateTime
 
 private val FESTIVAL_START: LocalDateTime = LocalDateTime.of(2027, 7, 7, 0, 0)
+
+/** Cât de vizibilă e poza de fundal (0 = deloc, 1 = complet). Mai mare = se vede mai tare. */
+private const val FIREWORKS_ALPHA = 0.16f
 private val CARD_PADDING = PaddingValues(horizontal = 24.dp, vertical = 22.dp)
 
 private enum class HomeDestination { QUESTS, REWARDS, BRACELET }
@@ -91,6 +95,17 @@ fun HomeScreen(
             .onGloballyPositioned { containerCoords = it }
     ) {
     if (videoHeightPx > 0) {
+        // Poza cu artificii, alb-negru și foarte palidă, în spatele secțiunii de sub "EXPLORE" (ca pe site-ul BP)
+        PhotoBackdrop(
+            R.drawable.bg_fireworks,
+            alpha = FIREWORKS_ALPHA,
+            fadeInUntil = 0.22f,
+            fadeOutFrom = 0.75f,
+            alignment = Alignment.TopCenter,
+            modifier = Modifier
+                .matchParentSize()
+                .padding(top = with(density) { videoHeightPx.toDp() }),
+        )
         HeroVideoBackground(
             Modifier
                 .fillMaxWidth()

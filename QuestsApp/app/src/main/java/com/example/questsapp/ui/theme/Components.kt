@@ -34,6 +34,14 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.annotation.DrawableRes
+import androidx.compose.foundation.Image
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.questsapp.data.Quest
@@ -90,6 +98,43 @@ fun Modifier.grain(): Modifier = drawWithCache {
     }
     onDrawBehind {
         drawIntoCanvas { it.nativeCanvas.drawRect(0f, 0f, size.width, size.height, paint) }
+    }
+}
+
+// ---------- Poză de fundal palidă (ca pe site-ul BP) ----------
+/**
+ * Poză alb-negru, foarte palidă, în spatele conținutului.
+ * Se topește din fundal până la [fadeInUntil] (fracție din înălțime) și se stinge din nou de la [fadeOutFrom].
+ */
+@Composable
+fun PhotoBackdrop(
+    @DrawableRes res: Int,
+    alpha: Float,
+    modifier: Modifier = Modifier,
+    fadeInUntil: Float = 0.15f,
+    fadeOutFrom: Float = 0.45f,
+    alignment: Alignment = Alignment.Center,
+) {
+    Box(modifier.clipToBounds()) {
+        Image(
+            painter = painterResource(res),
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            alignment = alignment,
+            // Pozele sunt deja alb-negru; filtrul garantează asta și dacă una e înlocuită cu una color.
+            colorFilter = ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) }),
+            modifier = Modifier.fillMaxSize().alpha(alpha),
+        )
+        Box(
+            Modifier.fillMaxSize().background(
+                Brush.verticalGradient(
+                    0f to BG,
+                    fadeInUntil to BG.copy(alpha = 0f),
+                    fadeOutFrom to BG.copy(alpha = 0f),
+                    1f to BG,
+                )
+            )
+        )
     }
 }
 
