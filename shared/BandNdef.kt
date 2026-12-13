@@ -38,8 +38,112 @@ internal fun rawRecord(records: Array<out NdefRecord>): NdefRecord? {
 internal fun publicProfile(records: Array<out NdefRecord>): NdefRecord? =
     records.firstOrNull()?.takeIf { records.size == 2 && isRaw(records.last()) && validProfile(it) }
 
-internal fun readRaw(uid: String, records: Array<out NdefRecord>): RawBand? =
-    rawRecord(records)?.let { RawBand.decode(uid, it.payload) }
+// Keep the signed ticket intact. Store a checksum instead of duplicating the profile
+// on small tags. Old single-record tickets still carry their fields inline.
+private const val PUBLIC_PROFILE = 5
+
+internal fun RawBand.hasPublicMarker() =
+    extras.lastOrNull()?.let { it.type == PUBLIC_PROFILE && it.bytes.size == 4 } == true
+
+private val medicalLabels = mapOf(
+    "A" to "Allergies", "C" to "Conditions", "T" to "Treatment",
+    "B" to "Blood group", "I" to "Emergency contact"
+)
+private const val MEDICAL_HEADER = "Medical info\n"
+
+private fun publicChecksum(records: List<NdefRecord>): ByteArray {
+    val crc = java.util.zip.CRC32()
+    crc.update(NdefMessage(records.toTypedArray()).toByteArray())
+    return java.nio.ByteBuffer.allocate(4).putInt(crc.value.toInt()).array()
+}
+
+private fun publicRecord(field: RawBand.Extra): NdefRecord? {
+    if (field.type == RawBand.URI) {
+        return field.record()?.takeIf {
+            val uri = it.toUri()
+            uri?.scheme == "https" && uri.userInfo == null &&
+                uri.host in setOf("www.instagram.com", "instagram.com", "www.tiktok.com", "tiktok.com", "linktr.ee")
+        }
+    }
+    if (field.type != RawBand.MEDICAL) return null
+    val text = field.bytes.decodeToString()
+    if (!text.toByteArray().contentEquals(field.bytes) || text.any { it.isISOControl() }) return null
+    val lines = text.split(';').map {
+        val label = medicalLabels[it.substringBefore(':')] ?: return null
+        if (':' !in it) return null
+        label + ": " + it.substringAfter(':')
+    }
+    return NdefRecord.createTextRecord("en", MEDICAL_HEADER + lines.joinToString("\n"))
+}
+
+internal fun profileMessage(
+    raw: RawBand,
+    uid: String,
+    mask: Long = raw.visits,
+    fields: List<RawBand.Extra> = raw.extras
+): NdefMessage {
+    val selected = listOf(RawBand.URI, RawBand.MEDICAL).mapNotNull { type ->
+        fields.singleOrNull { it.type == type }?.let { field ->
+            publicRecord(field)?.let { field to it }
+        }
+    }
+    if (selected.isEmpty()) return rawMessage(raw.encode(uid, mask, fields))
+    val public = selected.map { it.second }
+    val tail = fields - selected.map { it.first }.toSet()
+    val marker = RawBand.Extra(PUBLIC_PROFILE, publicChecksum(public))
+    val ticket = rawMessage(raw.encode(uid, mask, tail + marker)).records.single()
+    return NdefMessage((public + ticket).toTypedArray())
+}
+
+private fun publicField(record: NdefRecord): RawBand.Extra {
+    if (record.type.contentEquals(NdefRecord.RTD_URI)) return extraOf(record)
+    require(record.type.contentEquals(NdefRecord.RTD_TEXT) && record.payload.size > 3)
+    val text = record.payload.decodeToString(3)
+    require(text.startsWith(MEDICAL_HEADER))
+    val fields = text.removePrefix(MEDICAL_HEADER).lines().joinToString(";") { line ->
+        val key = requireNotNull(medicalLabels.entries.singleOrNull { it.value == line.substringBefore(": ") }).key
+        key + ":" + line.substringAfter(": ")
+    }
+    return RawBand.Extra(RawBand.MEDICAL, fields.toByteArray())
+}
+
+internal fun readRaw(uid: String, records: Array<out NdefRecord>): RawBand? {
+    if (records.none(::isRaw)) return null
+    require(records.size in 1..3 && isRaw(records.last()) && records.last().id.isEmpty()) {
+        "Mixed RAW records. Inspect the band."
+    }
+    val raw = RawBand.decode(uid, records.last().payload)
+    val marker = raw.extras.lastOrNull()?.takeIf { raw.hasPublicMarker() }
+    if (records.size == 1) {
+        require(marker == null) { "Missing public profile" }
+        return raw
+    }
+    // Previously published Instagram bands use an external URI without a marker.
+    if (marker == null) {
+        require(publicProfile(records) != null) { "Invalid public record" }
+        return raw
+    }
+    val public = records.dropLast(1)
+    require(marker.bytes.contentEquals(publicChecksum(public))) { "Damaged public profile" }
+    val fields = public.map(::publicField)
+    require(fields.zipWithNext().all { (a, b) -> a.type < b.type })
+    require(fields.map(::publicRecord) == public)
+    return RawBand.decode(uid, raw.encode(uid, fields = raw.extras.dropLast(1) + fields))
+}
+
+// Only customization publishes a previously embedded profile.
+internal fun rewriteMessage(
+    records: Array<out NdefRecord>, raw: RawBand, uid: String, visits: Long, fields: List<RawBand.Extra>
+): NdefMessage {
+    if (records.size > 1 && isRaw(records.last())) {
+        val instagram = publicProfile(records)
+        if (instagram == null || fields.any { it.type == RawBand.URI && it.record() == instagram }) {
+            return profileMessage(raw, uid, visits, fields)
+        }
+        return rawMessage(raw.encode(uid, visits, fields), instagram)
+    }
+    return rawMessage(raw.encode(uid, visits, fields))
+}
 
 private const val POINTS_TYPE = "application/vnd.questsapp.points"
 

@@ -3,8 +3,7 @@ package com.example.scannermemelc
 import android.nfc.NdefRecord
 import android.nfc.Tag
 import android.nfc.tech.Ndef
-import ro.hackstage.band.publicProfile
-import ro.hackstage.band.rawMessage
+import ro.hackstage.band.rewriteMessage
 import ro.hackstage.band.readRaw
 
 private const val MIME = "application/vnd.hackstage.brands-v1"
@@ -29,7 +28,7 @@ internal fun stamp(tag: Tag, bit: Int, api: FestivalApi): String {
         val mask = addVisit(raw.visits, bit)
         if (mask == raw.visits) return@use "Already stamped"
         require(it.isWritable) { "Read-only band" }
-        val message = rawMessage(raw.encode(uid, mask), publicProfile(records))
+        val message = rewriteMessage(records, raw, uid, mask, raw.extras)
         require(message.byteArrayLength <= it.maxSize) { "Band full" }
         it.writeNdefMessage(message)
         check(it.ndefMessage == message) { "Could not verify, tap again" }

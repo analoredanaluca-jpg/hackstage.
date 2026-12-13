@@ -423,7 +423,7 @@ private fun CustomizeForm(
         Text("EMERGENCY MEDICAL INFO", color = Color.White, fontFamily = Anton, fontSize = 22.sp)
         Spacer(Modifier.height(6.dp))
         Text(
-            "Public, unencrypted data. A compatible reader is needed. Only add information you’re comfortable sharing.",
+            "Anyone can read these details. If you add a link, phones open it first. Otherwise, compatible NFC readers show the medical text.",
             color = MUTED, fontSize = 12.sp, lineHeight = 17.sp,
         )
         Spacer(Modifier.height(16.dp))
@@ -443,7 +443,7 @@ private fun CustomizeForm(
         }
         Spacer(Modifier.height(6.dp))
         Text(
-            "Saving Instagram makes your profile public on tap. Phones may ask before opening it. TikTok and Linktree stay in the wristband app. Clear the field to remove your link.",
+            "Saving your link makes it public on tap. Phones may ask before opening it. Clear the field to remove your link.",
             color = MUTED, fontSize = 12.sp, lineHeight = 17.sp,
         )
         Spacer(Modifier.height(14.dp))

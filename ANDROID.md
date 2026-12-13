@@ -15,11 +15,9 @@ From this directory on Windows, run ` .\gradlew.bat assembleDebug testDebugUnitT
 
 Deploy the updated API and HTTPS gateway before issuing or repairing bands. Build both Android projects from this checkout so they share the codec in `shared/`. Build QuestsApp with `.\gradlew.bat -p QuestsApp assembleDebug`. Refresh the scanner snapshot before offline use.
 
-Gate issues one binary RAW v2 record. The chip supplies the UID. Update all Gate readers and QuestsApp before enabling Instagram taps. Old readers reject the new two-record layout. Use Repair to upgrade legacy text tickets before editing.
+Update **both** Gate and QuestsApp before rewriting profiles. Older readers reject the new multi-record layout. A plain ticket has no public destination. In QuestsApp, write the social link or emergency fields to the wristband. For a previously customized RAW band, re-save its profile in QuestsApp to publish it. Check free space first. Large profiles may require a larger tag.
 
-In QuestsApp, scan the wristband, choose customization, unlock the demo social field if needed, select Instagram and enter an `@handle` or profile URL. Save and tap the same band again. Save an existing embedded Instagram link again to publish it. Clear the field and save to remove it. Gate stamping and Repair preserve the existing publication choice.
-
-To test, leave both readers and tap the band against an unlocked NFC phone. Check that the phone offers the correct Instagram profile, then verify the ticket, points and visits in the apps. Phone settings can require confirmation. Medical fields, TikTok and Linktree stay inside the binary record. NFC tools can still extract unencrypted data.
+With both apps closed, tap a phone to the band. The saved HTTPS link takes priority. With medical info only, the first record is readable offline as NFC text. Phones without a text handler may require an NFC reader app. Anyone nearby can read public fields. Medical details are never added to the URL.
 
 ## NFC standby and wristband repair
 

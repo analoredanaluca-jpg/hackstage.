@@ -10,7 +10,7 @@ import ro.hackstage.band.RawBand
 import ro.hackstage.band.extraOf
 import ro.hackstage.band.isInstagramProfile
 import ro.hackstage.band.publicProfile
-import ro.hackstage.band.rawMessage
+import ro.hackstage.band.profileMessage
 import ro.hackstage.band.readRaw
 import ro.hackstage.band.record
 import java.io.IOException
@@ -77,17 +77,14 @@ object WristbandRecords {
             val record = field.record()
             record != null && (isOurUri(record) || isOurMedical(record))
         }.toMutableList()
-        val profile = socialUrl?.takeIf { it.isNotBlank() }?.let {
+        socialUrl?.takeIf { it.isNotBlank() }?.let {
             val result = ContentSanitizer.sanitizeSocialLink(it, SocialPlatform.INSTAGRAM)
             require(result is SanitizationResult.Accepted) { "Invalid social profile" }
             val uri = NdefRecord.createUri(result.httpsUrl)
-            if (isInstagramProfile(result.httpsUrl)) uri else {
-                fields.add(extraOf(uri))
-                null
-            }
+            fields.add(extraOf(uri))
         }
         if (!medical.isEmpty) fields.add(RawBand.Extra(RawBand.MEDICAL, medicalPayload(medical).toByteArray()))
-        return rawMessage(raw.encode(uid, fields = fields), profile)
+        return profileMessage(raw, uid, fields = fields)
     }
 
     private fun medicalPayload(m: MedicalProfile): String = listOf(

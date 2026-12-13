@@ -13,7 +13,8 @@ import ro.hackstage.band.extraOf
 import ro.hackstage.band.isRaw
 import ro.hackstage.band.publicProfile
 import ro.hackstage.band.rawRecord
-import ro.hackstage.band.rawMessage
+import ro.hackstage.band.rewriteMessage
+import ro.hackstage.band.hasPublicMarker
 import ro.hackstage.band.readRaw
 import org.json.JSONObject
 import java.io.IOException
@@ -148,7 +149,7 @@ internal fun planRepair(binding: RepairBinding, message: NdefMessage?, capacity:
     if (records.any(::isRaw)) {
         val current = runCatching { readRaw(binding.uid, records) }.getOrNull()
         val old = current ?: runCatching { rawRecord(records) }.getOrNull()
-            ?.let { target.recover(binding.uid, it.payload) }
+            ?.let { target.recover(binding.uid, it.payload)?.takeUnless { recovered -> recovered.hasPublicMarker() } }
             ?: return BandReport("RAW data is damaged, mixed or belongs to another UID. Cannot safely preserve it. Replace the band.")
         if (old.passId != binding.passId) return BandReport("Ticket conflict. Check the binding at the desk.")
         visits = visits or old.visits
@@ -184,7 +185,7 @@ internal fun planRepair(binding: RepairBinding, message: NdefMessage?, capacity:
             else -> "Convert legacy ticket to RAW v2"
         }
     }
-    val updated = rawMessage(target.encode(binding.uid, visits, extras), publicProfile(records))
+    val updated = rewriteMessage(records, target, binding.uid, visits, extras)
     val used = updated.byteArrayLength
     val face = if (target.face != null) "Restore encrypted face" else "No server face enrollment"
     if (updated == message) {

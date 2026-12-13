@@ -86,6 +86,15 @@ class BandRepairTest {
         assertNull(planRepair(binding, old, 40, true).plan)
     }
 
+    @Test fun preservePublishedMedicalProfileThroughRepair() {
+        val uid = binding.uid
+        val raw = binding.raw()
+        val message = profileMessage(raw, uid, 5, listOf(extraOf(text("MED A:test"))))
+        assertEquals("text/plain", message.records.first().toMimeType())
+        assertTrue(planRepair(binding, message, 492, true).verified)
+        assertNull(planRepair(binding, NdefMessage(message.records.last()), 492, true).plan)
+    }
+
     @Test fun preserveInstagramThroughStampAndRepair() {
         val uid = binding.uid
         val profile = NdefRecord.createUri("https://www.instagram.com/demo")
@@ -94,7 +103,7 @@ class BandRepairTest {
         val raw = com.example.scannermemelc.bandLookup(uid, card.records).raw!!
         assertEquals(binding.raw().digest, raw.digest)
         assertTrue(planRepair(binding, card, 492, true).verified)
-        val stamped = rawMessage(raw.encode(uid, 7), publicProfile(card.records))
+        val stamped = rewriteMessage(card.records, raw, uid, 7, raw.extras)
         assertEquals(profile, stamped.records.first())
         assertEquals(7L, readRaw(uid, stamped.records)!!.visits)
         val damaged = bytes.clone()
