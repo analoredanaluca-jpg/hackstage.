@@ -34,13 +34,13 @@ The saved address in Android SharedPreferences (file `scanner`, key `server`) ta
 
 ## Wristband repair
 
-`POST /api/band/repair` accepts `{"wristband_uid":"04A1B2C3D4"}`. It returns the signed payload in the same format as a successful bind. It only uses the current active binding for a checked-in ticket. Unknown UIDs return 404. Inactive bands and ineligible tickets return 409. This route never binds a band or counts a scan.
+`POST /api/band/raw-repair` accepts `{"format":2,"wristband_uid":"04A1B2C3D4"}`. It returns the signed payload in the same format as a successful bind. It only uses the current active binding for a checked-in ticket. Unknown UIDs return 404. Inactive bands and ineligible tickets return 409. This route never binds a band or counts a scan.
 
 The gateway forwards this request to the same API process that signs initial bindings. Keep the signing secret stable across restarts. Limit gateway access to trusted gate devices. Test repairs with synthetic tickets and spare writable bands.
 
 ## Compressed device storage
 
-[TicketCache.kt](app/src/main/java/com/example/scannermemelc/TicketCache.kt) indexes the full `GET /api/tickets` response by pass ID, ticket code, CEI reference and physical wristband UID. The app stores lookup keys, display fields and decisions in a compressed ZIP file under the private Android no-backup directory. Each lookup reads the compressed bucket for the requested key. A temporary file replaces the previous snapshot only after a complete refresh. The snapshot survives app restarts and is ignored if the configured server differs from the one in the file. Compression does not provide encryption.
+[TicketCache.kt](app/src/main/java/com/example/scannermemelc/TicketCache.kt) indexes the full `GET /api/tickets` response by pass ID, ticket code, CEI reference and physical wristband UID. The v2 snapshot also stores the server’s `band_digest` on band entries. RAW scans must match the hardware UID, pass and signed prefix digest. Older snapshots still serve legacy reads while a missing or stale digest causes a live lookup. The app stores lookup keys, display fields and decisions in a compressed ZIP file under the private Android no-backup directory. Each lookup reads the compressed bucket for the requested key. A temporary file replaces the previous snapshot only after a complete refresh. The snapshot survives app restarts and is ignored if the configured server differs from the one in the file. Compression does not provide encryption.
 
 Open the gear and select **Șterge cache-ul de bilete** to delete the local snapshot after confirmation. This leaves the server and settings untouched. Direct server lookups stay available. Automatic downloads pause until **Reia sincronizarea**, a server change or app restart.
 
@@ -110,50 +110,35 @@ Manual entry always validates a ticket. Test a UID with the band request above o
 .\gradlew.bat connectedDebugAndroidTest "-Pandroid.testInstrumentationRunnerArguments.seeded=true"
 ```
 
-## Boundary for future check-in work
+## RAW v2 card layout
 
-Guest check-in calls `POST /api/bind` to bind a physical wristband UID to a pass and receive the signed `nfc_payload`. The wristband scanner only looks up the binding. Use repair after a successful bind followed by an interrupted write.
+Gate and QuestsApp compile [the same codec](shared/RawBand.kt). Write **one TNF_UNKNOWN NDEF record** with no ID or type. All integers use big-endian byte order. The hardware UID is never a field in the payload. For checksums and API lookups use uppercase hexadecimal without separators.
 
-## Optional face records
+| Field | Bytes | Contents |
+| --- | ---: | --- |
+| Magic and version | 3 | `48 53 02` in hex |
+| Flags | 1 | Bit 0 adult, bit 1 encrypted face, other bits zero |
+| Lengths | 2 | Pass length then tier length, each 1–255 UTF-8 bytes |
+| Pass and tier | variable | UTF-8, no separators |
+| Optional face | 348 | 12-byte nonce, 320-byte ciphertext, 16-byte AES-GCM tag |
+| Signature | 8 | First 8 bytes of HMAC-SHA256 over ASCII UID, a zero byte and preceding payload |
+| Visits | 8 | Sponsor bits 0–62, bit 63 reserved |
+| Optional extensions | variable | One-byte type, two-byte length, value, repeated to checksum |
+| Checksum | 4 | CRC32 over ASCII UID then all preceding payload bytes |
 
-On the updated API, `/api/validate` supplies `ticket.face_model` as `buffalo_l-r50-int5-v1`. Both new routes require POST through the HTTPS gateway. Binary fields use standard Base64.
+`band_digest` is the first 16 bytes of SHA-256 through the signature in lowercase hex. The server and offline snapshot use it to check the immutable section. A checksum detects accidental damage. Visits and extensions are editable and must never authorize admission or rewards. The NDEF wrapper adds three bytes for payloads up to 255 bytes and six above that. PASS-0001 with GA takes 40 bytes, or 391 with a face.
 
-- `/api/band/face-bind` takes the normal binding fields plus `model`, `face_int5` and `ticket_capacity` in UTF-8 bytes after reserving NDEF overhead, the face record and a future brand stamp. Scale each 512-vector by its maximum absolute value to ±15 and pack signed five-bit values LSB first. A successful transaction stores the 320-byte vector and returns the signed ticket and `face_record`. Write the ticket first and the external type `hackstage:face1` second. Its 348-byte payload combines a 12-byte nonce, AES-GCM ciphertext and a 16-byte tag. Repair returns the same encrypted record.
-- `/api/band/face-verify` accepts `model`, `pass_id`, `wristband_uid`, `face_record` and a packed camera `probe`. It checks the active binding and returns a boolean `similar`, the cosine `similarity` in [−1, +1] rounded down to hundredths, and the decision `threshold`. The server compares at full precision. Older responses containing just `similar` display the verdict alone. A 409 means the reference or binding is stale or invalid. Neither verification nor repair counts a scan.
+[Extension conversion](shared/BandNdef.kt) uses type 1 for URI payload bytes, 2 for the UTF-8 medical fields after `MED `, 3 for the original QuestsApp points bytes and 4 for one preserved NDEF record. Preserve unknown extension types across edits. These fields are public. Social links require a compatible reader.
 
-## AI handoff — read brand visits from NFC (v1)
+## Issue and verify
 
-In QuestsApp, read the whole NDEF message on a physical tap. Use Android
-Ndef.get(tag), connect and read ndefMessage on Dispatchers.IO, then close.
-Keep the existing first Text ticket record and its signature unchanged.
-Verify the ticket and physical UID separately. A failed read is unknown, never
-a reason to clear existing visits. Inspect every record for the exact MIME below.
+- POST `/api/band/raw-bind` with `format` 2, `capacity` equal to Android Ndef.maxSize, `pass_id`, `wristband_uid`, `device_id` and `guardian_override`. The API rolls back on insufficient capacity. The response includes `format`, `band_digest`, `ndef_bytes` and `nfc_payload`. Decode Base64 once before writing. The top-level UID confirms which tag was bound.
+- POST `/api/band/raw-face-bind` over HTTPS adds `model` and Base64 `face_int5` to the binding fields. Use the model advertised by validation. Pack signed five-bit values LSB first after scaling to ±15.
+- POST `/api/band/face-verify` with `model`, `pass_id`, physical `wristband_uid`, Base64 encrypted `face_record` from the card and packed camera `probe`. The result includes `similar`, cosine `similarity` and `threshold`. A 409 indicates stale or invalid data. Verification does not count a scan.
+- New paths keep old servers from accidentally accepting a bind. The old binding and repair URLs require the v2 fields too. Deploy both services and both apps together. The server can restore a signed ticket and any previously enrolled face after an interrupted write.
 
-```kotlin
-fun visitedBits(message: android.nfc.NdefMessage): Set<Int> {
-    val matches = message.records.filter {
-        it.toMimeType() == "application/vnd.hackstage.brands-v1"
-    }
-    require(matches.size <= 1)
-    val bytes = matches.firstOrNull()?.payload ?: return emptySet()
-    require(bytes.size == 8)
-    val mask = java.nio.ByteBuffer.wrap(bytes).long
-    require(mask >= 0)
-    return (0..62).filterTo(mutableSetOf()) { mask and (1L shl it) != 0L }
-}
-```
+## Stamps and migration
 
-The payload is exactly eight binary bytes, big endian. Bit 63 is reserved.
-Hex 0000000000000021 means sponsor bits 0 and 5. No record on a valid
-legacy ticket means no on-card stamps. Reject duplicate or malformed records.
-Use the event's sponsor bit mapping from the dashboard (local GET /admin/sponsors,
-fields bit and name). Provision this mapping separately for phones. Never use
-list position or quest ID. Freeze the mapping while cards circulate because
-deleted sponsor bits can be reassigned. Deduplicate by event, pass and bit.
-There is no timestamp or repeat count. Treat these unsigned, editable bits
-as hints only. Verify rewards against trusted server data before granting them.
+Use **Brand scans** with a provisioned sponsor bit. Each stamp checks the active binding via snapshot or API, sets the bit and verifies the new card. Stamps remain local to the band. Repair combines stored and on-card visit bits and never clears a valid stamp. Freeze the sponsor mapping while bands circulate.
 
-To stamp a card, open Wristband scanner → Brand scans, enter the sponsor bit,
-enable writing, then hold each bound band until verification. Close to return
-to read-only scanning. This is offline and does not update the database.
-Issuing a ticket writes a fresh NDEF message, so stamp after issuance.
+Upgrade old cards through **Repair wristband** before editing or stamping. Repair confirms the physical UID, pass and original records on the second tap. It preserves profile, points and other supported records. Never overwrite unreadable user data to force migration.

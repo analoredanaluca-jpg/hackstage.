@@ -1,4 +1,5 @@
 """Run with python -m unittest -v test_management from the project directory."""
+import base64
 import os
 import sqlite3
 import tempfile
@@ -62,7 +63,7 @@ class ManagementTest(unittest.TestCase):
         query = {"query": t["ticket_code"]}
         self.assertFalse(c.post("/api/validate", json=query).json()["allowed"])
         band = dict(pass_id=t["pass_id"], wristband_uid="04BBCCDD")
-        self.assertEqual(c.post("/api/bind", json=band).status_code, 409)
+        self.assertEqual(c.post("/api/bind", json=dict(band, format=2, capacity=492)).status_code, 409)
         changes = dict(full_name=t["full_name"], tier="VIP", guardian_verified=False,
                        cei_ref=" doc-123 ", expected_status="REGISTERED", status="PRECHECKED")
         self.assertEqual(c.put(route, json=changes).status_code, 200)
@@ -150,10 +151,14 @@ class ManagementTest(unittest.TestCase):
         self.assertFalse(c.post("/api/tickets/register", json=form).json()["created"])
         form["cei_ref"] = "OTHER"
         self.assertEqual(c.post("/api/tickets/register", json=form).status_code, 409)
-        bind = dict(pass_id=ticket["pass_id"], wristband_uid="04AB1234")
+        bind = dict(format=2, capacity=492, pass_id=ticket["pass_id"], wristband_uid="04AB1234")
         result = c.post("/api/bind", json=bind)
         self.assertEqual(result.status_code, 200, result.text)
-        self.assertIn("|04AB1234|", result.json()["nfc_payload"])
+        raw = base64.b64decode(result.json()["nfc_payload"])
+        self.assertTrue(raw.startswith(b"HS\x02"))
+        self.assertNotIn(b"04AB1234", raw)
+        self.assertEqual(len(raw)+3, result.json()["ndef_bytes"])
+        self.assertEqual(result.json()["band_digest"], self.ticket(ticket["pass_id"])["band_digest"])
         self.assertEqual(c.post("/api/bind", json=bind).status_code, 409)
         band = c.get("/api/band/04AB1234").json()
         self.assertEqual((band["state"], band["status"]), ("ACTIVE", "CHECKED_IN"))
@@ -161,10 +166,10 @@ class ManagementTest(unittest.TestCase):
         self.assertFalse(c.post("/api/validate", json={"query":"DEMO-ID"}).json()["allowed"])
 
     def test_repair_only_reissues_the_bound_payload(self):
-        body = {"pass_id": "PASS-0001", "wristband_uid": "04DEADBE"}
+        body = {"format": 2, "capacity": 492, "pass_id": "PASS-0001", "wristband_uid": "04DEADBE"}
         def repair():
             return self.client.post("/api/band/repair", json={
-                "wristband_uid": "04deadbe", "pass_id": "PASS-0002", "tier": "VIP"})
+                "format": 2, "wristband_uid": "04deadbe", "pass_id": "PASS-0002", "tier": "VIP"})
         self.assertEqual(repair().status_code, 404)
         issued = self.client.post("/api/bind", json=body).json()
         self.assertTrue(issued["ok"])
@@ -210,30 +215,52 @@ class ManagementTest(unittest.TestCase):
         self.assertEqual(self.ticket("PASS-0006")["sponsor_bitmap"], 2)
         self.assertEqual(self.ticket("PASS-0006")["wristband_uid"], "04A1B2C3D4")
 
+    def test_raw_card_version_and_restart(self):
+        uid = "04AA11BB22CC33"
+        bind = {"pass_id": "PASS-0001", "wristband_uid": uid}
+        post = self.client.post
+        self.assertEqual(post("/api/bind", json=bind).status_code, 422)
+        bind.update(format=2, capacity=39)
+        self.assertEqual(post("/api/band/raw-bind", json=bind).status_code, 409)
+        self.assertEqual(self.ticket()["status"], "PRECHECKED")
+        bind["capacity"] = 40
+        result = post("/api/band/raw-bind", json=bind).json()
+        self.assertEqual(result["ndef_bytes"], 40)
+        self.db.migrate()
+        self.assertEqual(post("/api/band/raw-repair", json=bind).json(), result)
+        self.assertNotIn("_sealed", self.ticket())
+        self.assertNotIn("key_bytes", self.ticket())
+
     def test_face_band_round_trip(self):
         from face import encode, MODEL
         from identity import pack_int5
-        bind = "/api/band/face-bind"
+        bind = "/api/band/raw-face-bind"
         compare = "/api/band/face-verify"
         uid = "04AA11BB22CC33"
         common = dict(pass_id="PASS-0001", wristband_uid=uid, model=MODEL)
         vector = encode(pack_int5([15, -12] * 256))
-        form = dict(common, face_int5=vector, ticket_capacity=68)
+        form = dict(common, face_int5=vector, format=2, capacity=391)
         c = self.client
         before = self.ticket()
         self.assertEqual(c.post(bind, json=form, headers={"Origin": "https://example.org"}).status_code, 403)
         for invalid in ("?", encode(bytes(320)), encode(bytes(319)), encode(pack_int5([-16]*512))):
             self.assertEqual(c.post(bind, json=dict(form, face_int5=invalid)).status_code, 422)
-        self.assertEqual(c.post(bind, json=dict(form, ticket_capacity=16)).status_code, 409)
+        self.assertEqual(c.post(bind, json=dict(form, capacity=390)).status_code, 409)
         self.assertEqual(self.ticket(), before)
         issued = c.post(bind, json=form).json()
-        record = issued["face_record"]
+        self.assertEqual(issued["ndef_bytes"], 391)
+        raw = base64.b64decode(issued["nfc_payload"])
+        self.assertNotIn(uid.encode(), raw)
+        self.assertNotIn(bytes.fromhex(uid), raw)
+        record = encode(raw[17:365])
+        self.assertEqual(issued["band_digest"], c.get("/api/band/"+uid).json()["band_digest"])
+        self.assertEqual(issued["band_digest"], self.ticket()["band_digest"])
         self.assertNotIn(vector, record)
         self.assertNotIn(record, c.get("/api/tickets").text)
         self.assertNotIn(vector, c.get("/admin/events").text)
         self.assertEqual(c.post(bind, json=form).status_code, 409)
         def repair():
-            return c.post("/api/band/repair", json=common).json()
+            return c.post("/api/band/raw-repair", json=dict(common, format=2)).json()
         self.assertEqual(issued, repair())
         probe = dict(common, face_record=record, probe=vector)
         self.assertEqual(c.post(compare, json=probe).json(),
@@ -254,7 +281,7 @@ class ManagementTest(unittest.TestCase):
         with self.db.transaction() as conn:
             conn.execute("UPDATE wristbands SET state='ACTIVE' WHERE pass_id='PASS-0001'")
         self.assertEqual(c.delete("/admin/tickets/PASS-0001/fingerprint").status_code, 200)
-        self.assertNotIn("face_record", repair())
+        self.assertEqual(repair()["ndef_bytes"], 40)
         self.assertEqual(c.post(compare, json=probe).status_code, 409)
 
     def test_int5_round_trip(self):

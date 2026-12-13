@@ -85,6 +85,7 @@ enum class ScanStatus(val description: Int) {
     ServerError(R.string.server_error),
     Offline(R.string.offline),
     InvalidResponse(R.string.invalid_response),
+    DamagedBand(R.string.damaged_band),
     Failure(R.string.nfc_failure),
     Disabled(R.string.nfc_disabled),
     Unavailable(R.string.nfc_missing);
@@ -395,7 +396,7 @@ class MainActivity : ComponentActivity() {
                             try {
                                 val result = withContext(Dispatchers.IO) {
                                     try {
-                                        stamp(tag, bit)
+                                        stamp(tag, bit, api)
                                     } catch (e: Exception) {
                                         "Failed: ${e.message ?: "Tap again"}"
                                     }

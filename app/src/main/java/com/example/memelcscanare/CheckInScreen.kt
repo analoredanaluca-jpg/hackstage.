@@ -665,7 +665,7 @@ private fun NfcWriteBandContent(
                     )
                 }
                 Text(
-                    text = "NDEF Preview: $passId|$ageCode|$tier|<tag_uid>",
+                    text = "RAW v2 · UID read from chip · Sponsor space reserved",
                     style = MaterialTheme.typography.bodySmall
                 )
             }
@@ -712,7 +712,7 @@ private fun BoundConfirmationContent(
             if (bindResult != null) {
                 Text("Pass ID: ${bindResult.passId}")
                 Text("Tag UID: ${bindResult.wristbandUid}", fontWeight = FontWeight.SemiBold)
-                Text("NDEF Payload: ${bindResult.nfcPayload}", style = MaterialTheme.typography.bodySmall)
+                Text("RAW v2 · ${bindResult.bytesWritten} bytes", style = MaterialTheme.typography.bodySmall)
                 Text(bindResult.message, style = MaterialTheme.typography.bodyMedium)
             }
             Button(

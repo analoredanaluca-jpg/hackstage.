@@ -9,6 +9,7 @@ val localProps = Properties().apply {
     if (f.exists()) f.inputStream().use { load(it) }
 }
 android {
+    sourceSets.getByName("main").kotlin.srcDir("../../shared")
     namespace = "com.example.questsapp"
     compileSdk {
         version = release(37)

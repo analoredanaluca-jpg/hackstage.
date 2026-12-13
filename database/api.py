@@ -1,8 +1,4 @@
-import hmac
-import hashlib
 import json
-import os
-import secrets
 import time
 import uuid
 from datetime import datetime
@@ -14,13 +10,12 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from typing import Literal
 import face
+import raw_band
 
 from admin import router
 from admission import bind_band, check_identifier, create_ticket, record_event
 from init_central_db import (EVENT_ZONE, calc_age_band, festival_day, get_connection, mark_sponsor,
                              migrate, transaction)
-
-SECRET = os.environ.get("FESTIVAL_SIGNING_KEY", "").encode() or secrets.token_bytes(32)
 
 app = FastAPI(title="Festival Central DB API")
 app.add_middleware(
@@ -43,21 +38,8 @@ def dashboard():
     })
 
 
-def sign_payload(raw: str) -> str:
-    return hmac.new(SECRET, raw.encode(), hashlib.sha256).hexdigest()[:12]
-
-
-def age_code_for_band(age_band: str) -> str:
-    return "A" if age_band == "ADULT_18_PLUS" else "M"
-
-
-def signed_band(pass_id, age_band, tier, uid):
-    core = f"{pass_id}|{age_code_for_band(age_band)}|{tier}|{uid}"
-    return {"ok": True, "pass_id": pass_id, "wristband_uid": uid,
-            "nfc_payload": f"{core}|{sign_payload(core)}"}
-
-
 class RepairRequest(BaseModel):
+    format: Literal[2]
     wristband_uid: str
 
 
@@ -68,6 +50,8 @@ class ValidateRequest(BaseModel):
 
 
 class BindRequest(BaseModel):
+    format: Literal[2]
+    capacity: int = Field(ge=1, le=65535)
     pass_id: str
     wristband_uid: str
     device_id: str = "SCANNER-1"
@@ -77,7 +61,6 @@ class BindRequest(BaseModel):
 class FaceBindRequest(BindRequest):
     model: Literal["buffalo_l-r50-int5-v1"]
     face_int5: str
-    ticket_capacity: int = Field(ge=1, le=65535)
 
 
 class FaceVerifyRequest(BaseModel):
@@ -111,7 +94,7 @@ def list_tickets():
     conn = get_connection()
     rows = conn.execute(
         """
-        SELECT t.*, printf('%X', t.sponsor_bitmap) AS sponsor_hex,
+        SELECT t.*, f.sealed AS _sealed, printf('%X', t.sponsor_bitmap) AS sponsor_hex,
                w.wristband_uid, w.state AS band_state, w.insta_handle, w.bio_tag,
                COALESCE(s.scan_count, 0) AS scans_today,
                i.thumbnail_jxl IS NOT NULL AS has_thumbnail,
@@ -119,12 +102,14 @@ def list_tickets():
         FROM tickets t
         LEFT JOIN wristbands w ON w.pass_id = t.pass_id
         LEFT JOIN ticket_identity i ON i.pass_id = t.pass_id
+        LEFT JOIN band_faces f ON f.pass_id=t.pass_id AND f.wristband_uid=w.wristband_uid
         LEFT JOIN ticket_scans s ON s.pass_id = t.pass_id AND s.scan_date = ?
         ORDER BY t.pass_id
         """, (festival_day(),)
     ).fetchall()
+    key = raw_band.signing_key(conn)
     conn.close()
-    return [dict(r) for r in rows]
+    return [raw_band.profile(key, r) for r in rows]
 
 
 class PortraitStatusRequest(BaseModel):
@@ -202,6 +187,7 @@ def validate_ticket(req: ValidateRequest):
     return {"allowed": True, "needs_guardian": False, "reason": "Valid for wristband binding", "ticket": t}
 
 
+@app.post("/api/band/raw-bind")
 @app.post("/api/bind")
 def bind_wristband(req: BindRequest):
     return issue_wristband(req)
@@ -212,6 +198,7 @@ def require_local_gateway(request: Request):
         raise HTTPException(403, "Use the HTTPS gate gateway.")
 
 
+@app.post("/api/band/raw-face-bind", dependencies=[Depends(require_local_gateway)])
 @app.post("/api/band/face-bind", dependencies=[Depends(require_local_gateway)])
 def bind_face(req: FaceBindRequest):
     # A separate route prevents old servers silently binding without a template.
@@ -223,12 +210,16 @@ def issue_wristband(req, packed=None):
         t = conn.execute("SELECT * FROM tickets WHERE pass_id = ?", (req.pass_id,)).fetchone()
         if not t:
             raise HTTPException(status_code=404, detail="Pass not found")
-        result = signed_band(req.pass_id, t["age_band"], t["tier"], req.wristband_uid)
-        if packed is not None and len(result["nfc_payload"].encode()) > req.ticket_capacity:
-            raise HTTPException(409, "Not enough space. Use a larger wristband.")
-        bind_band(conn, t, req.wristband_uid, req.device_id, req.guardian_override)
+        uid = req.wristband_uid.strip().upper()
+        if not uid.isascii() or not uid.isalnum() or len(uid) > 64:
+            raise HTTPException(422, "Invalid physical UID.")
+        bind_band(conn, t, uid, req.device_id, req.guardian_override)
+        sealed = None
         if packed is not None:
-            result["face_record"] = face.enroll(conn, t["pass_id"], req.wristband_uid, packed)
+            sealed = face.enroll(conn, t["pass_id"], uid, packed)
+        result = raw_band.response(raw_band.signing_key(conn), t, uid, sealed)
+        if result["ndef_bytes"] > req.capacity:
+            raise HTTPException(409, "Not enough space. Use a larger wristband.")
         return result
 
 
@@ -241,13 +232,15 @@ def verify_face(req: FaceVerifyRequest):
         conn.close()
 
 
+@app.post("/api/band/raw-repair")
 @app.post("/api/band/repair")
 def repair_band(req: RepairRequest):
     # Read only. Never accept a replacement pass, tier, or age from the scanner.
     conn = get_connection()
     try:
+        key = raw_band.signing_key(conn)
         row = conn.execute("""
-            SELECT w.wristband_uid, w.state, t.pass_id, t.tier, t.age_band, t.status, f.sealed
+            SELECT w.wristband_uid, w.state, t.pass_id, t.tier, t.age_band, t.status, t.sponsor_bitmap, f.sealed
             FROM wristbands w JOIN tickets t ON t.pass_id = w.pass_id
             LEFT JOIN band_faces f ON f.pass_id=t.pass_id AND f.wristband_uid=w.wristband_uid
             WHERE UPPER(w.wristband_uid) = ?
@@ -258,10 +251,7 @@ def repair_band(req: RepairRequest):
         raise HTTPException(404, "No binding found for this wristband.")
     if row["state"] != "ACTIVE" or row["status"] != "CHECKED_IN":
         raise HTTPException(409, f"Band {row['state']}, ticket {row['status']}. Check the dashboard.")
-    result = signed_band(row["pass_id"], row["age_band"], row["tier"], row["wristband_uid"])
-    if row["sealed"] is not None:
-        result["face_record"] = face.encode(row["sealed"])
-    return result
+    return raw_band.response(key, row, row["wristband_uid"], row["sealed"])
 
 
 @app.get("/api/band/{wristband_uid}")
@@ -269,9 +259,10 @@ def get_band_profile(wristband_uid: str):
     conn = get_connection()
     row = conn.execute(
         """
-        SELECT w.*, t.full_name, t.age_band, t.tier, t.status, t.sponsor_bitmap
+        SELECT w.*, f.sealed AS _sealed, t.full_name, t.age_band, t.tier, t.status, t.sponsor_bitmap
         FROM wristbands w
         JOIN tickets t ON t.pass_id = w.pass_id
+        LEFT JOIN band_faces f ON f.pass_id=t.pass_id AND f.wristband_uid=w.wristband_uid
         WHERE UPPER(w.wristband_uid) = UPPER(?)
         """,
         (wristband_uid,),
@@ -289,9 +280,10 @@ def get_band_profile(wristband_uid: str):
         """,
         (row["pass_id"],),
     ).fetchall()
+    key = raw_band.signing_key(conn)
     conn.close()
 
-    data = dict(row)
+    data = raw_band.profile(key, row)
     data["quests"] = [dict(q) for q in quests]
     return data
 

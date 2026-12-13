@@ -126,33 +126,34 @@ object GateApiClient {
         deviceId: String = "SCANNER-1",
         guardianOverride: Boolean = false,
         faceTemplate: ByteArray? = null,
-        ticketCapacity: Int = 0
+        capacity: Int
     ): BindResult {
         val cleanUrl = normalizeBaseUrl(baseUrl)
         val payload = JSONObject().apply {
             put("pass_id", passId)
             put("wristband_uid", wristbandUid)
+            put("format", 2)
+            put("capacity", capacity)
             put("device_id", deviceId)
             put("guardian_override", guardianOverride)
             if (faceTemplate != null) {
                 require(cleanUrl.startsWith("https://") && faceTemplate.size == 320)
                 put("model", FACE_MODEL)
                 put("face_int5", faceTemplate.b64())
-                put("ticket_capacity", ticketCapacity)
             }
         }
 
-        val route = if (faceTemplate == null) "/api/bind" else "/api/band/face-bind"
+        val route = if (faceTemplate == null) "/api/band/raw-bind" else "/api/band/raw-face-bind"
         val response = postJson(cleanUrl + route, payload, timeoutMs = 4000)
         val isError = response.optBoolean("_http_error", false)
-        val ok = !isError && response.optBoolean("ok", false)
-        val returnedPassId = response.optString("pass_id", passId)
-        val returnedUid = response.optString("wristband_uid", wristbandUid)
+        val ok = !isError && response.optBoolean("ok", false) && response.optInt("format") == 2
+        val returnedPassId = response.optString("pass_id")
+        val returnedUid = response.optString("wristband_uid")
         val nfcPayload = response.optString("nfc_payload", "")
         val message = if (ok) {
             "Wristband bound and checked in"
-        } else if (faceTemplate != null && response.optInt("_http_status") in listOf(403, 404, 405)) {
-            "Face enrollment unavailable. Check the API and gateway version."
+        } else if (response.optInt("_http_status") in listOf(403, 404, 405)) {
+            "RAW v2 unavailable. Update both the API and gateway."
         } else {
             response.opt("detail") as? String ?: response.optString("message", "Bind failed")
         }
@@ -162,7 +163,7 @@ object GateApiClient {
             passId = returnedPassId,
             wristbandUid = returnedUid,
             nfcPayload = nfcPayload,
-            faceRecord = response.optString("face_record", ""),
+            bandDigest = response.optString("band_digest"),
             message = message
         )
     }

@@ -1,6 +1,5 @@
 package com.example.memelcscanare
 
-import android.nfc.NdefMessage
 import android.nfc.NdefRecord
 import android.util.Base64
 import kotlin.math.abs
@@ -35,22 +34,3 @@ internal fun faceRecord(sealed: ByteArray): NdefRecord {
 
 internal fun isFaceRecord(record: NdefRecord) =
     record.tnf == NdefRecord.TNF_EXTERNAL_TYPE && record.type.contentEquals("hackstage:face1".toByteArray())
-
-internal fun decodeRecord(value: String): NdefRecord? {
-    if (value.isBlank()) return null
-    return faceRecord(Base64.decode(value, Base64.NO_WRAP))
-}
-
-internal fun faceTicketCapacity(maxSize: Int): Int {
-    val overhead = NdefMessage(
-        NdefRecord.createTextRecord("en", "x"), faceRecord(ByteArray(SEALED_SIZE)),
-        NdefRecord.createMime("application/vnd.hackstage.brands-v1", ByteArray(8))
-    ).byteArrayLength - 1
-    // Keep the text record in NDEF's short-record encoding.
-    return (maxSize - overhead).coerceAtMost(252)
-}
-
-internal fun bandMessage(ticket: String, face: NdefRecord?): NdefMessage {
-    val first = NdefRecord.createTextRecord("en", ticket)
-    return if (face == null) NdefMessage(first) else NdefMessage(first, face)
-}

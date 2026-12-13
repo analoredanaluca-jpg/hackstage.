@@ -41,7 +41,7 @@ def aad(pass_id: str, uid: str) -> bytes:
     return f"{MODEL}\0{pass_id}\0{uid.upper()}".encode()
 
 
-def enroll(conn, pass_id: str, uid: str, packed: bytes) -> str:
+def enroll(conn, pass_id: str, uid: str, packed: bytes) -> bytes:
     key = AESGCM.generate_key(bit_length=256)
     nonce = secrets.token_bytes(12)
     sealed = nonce + AESGCM(key).encrypt(nonce, packed, aad(pass_id, uid))
@@ -50,7 +50,7 @@ def enroll(conn, pass_id: str, uid: str, packed: bytes) -> str:
         ON CONFLICT(pass_id) DO UPDATE SET face_int5 = excluded.face_int5
     """, (pass_id, packed))
     conn.execute("INSERT INTO band_faces VALUES (?, ?, ?, ?)", (pass_id, uid, key, sealed))
-    return encode(sealed)
+    return sealed
 
 
 def verify(conn, pass_id: str, uid: str, record: str, probe: str) -> dict:

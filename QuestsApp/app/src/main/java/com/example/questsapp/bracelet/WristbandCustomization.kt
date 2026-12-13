@@ -6,19 +6,17 @@ import android.nfc.NdefRecord
 import android.nfc.Tag
 import android.nfc.TagLostException
 import android.nfc.tech.Ndef
+import ro.hackstage.band.RawBand
+import ro.hackstage.band.extraOf
+import ro.hackstage.band.rawMessage
+import ro.hackstage.band.readRaw
+import ro.hackstage.band.record
 import java.io.IOException
 import java.net.URI
 import java.text.Normalizer
 import java.util.Locale
 
-/*
- * Personalizarea brățării, adaptată din pachetul "nfc-extension".
- *
- * Diferența importantă față de pachetul original: NU se rescrie toată brățara.
- * Pe brățară sunt deja date de la Gate (primul record = biletul, apoi brand-uri / față) și punctele.
- * Păstrăm toate recordurile existente, în aceeași ordine, și doar adăugăm / înlocuim recordurile noastre
- * la final: linkul social (record URI) și profilul medical (record Text care începe cu [MEDICAL_PREFIX]).
- */
+// RAW v2 stores public profile fields separately from the signed ticket and sponsor mask.
 
 /** Profilul medical, public: oricine apropie un telefon de brățară îl poate citi. */
 data class MedicalProfile(
@@ -64,19 +62,17 @@ object WristbandRecords {
         )
     }
 
-    /**
-     * Mesajul nou: toate recordurile existente care nu sunt ale noastre, în ordinea lor (biletul rămâne primul),
-     * urmate de linkul social și de profilul medical. Câmpurile goale nu se scriu.
-     */
-    fun merge(existing: NdefMessage?, medical: MedicalProfile, socialUrl: String?): NdefMessage {
-        val kept = existing?.records.orEmpty().filterNot { isOurUri(it) || isOurMedical(it) || it.tnf == NdefRecord.TNF_EMPTY }
-        val ours = buildList {
-            if (!socialUrl.isNullOrBlank()) add(NdefRecord.createUri(socialUrl))
-            if (!medical.isEmpty) add(NdefRecord.createTextRecord("en", MEDICAL_PREFIX + medicalPayload(medical)))
+    fun merge(uid: String, existing: NdefMessage?, medical: MedicalProfile, socialUrl: String?): NdefMessage {
+        val raw = requireNotNull(readRaw(uid, existing?.records.orEmpty())) {
+            "Ask Gate to upgrade this band in Repair before editing it."
         }
-        val all = kept + ours
-        // Un mesaj NDEF nu poate fi gol: dacă nu rămâne nimic, scriem un record gol.
-        return NdefMessage((all.ifEmpty { listOf(NdefRecord(NdefRecord.TNF_EMPTY, null, null, null)) }).toTypedArray())
+        val fields = raw.extras.filterNot { field ->
+            val record = field.record()
+            record != null && (isOurUri(record) || isOurMedical(record))
+        }.toMutableList()
+        if (!socialUrl.isNullOrBlank()) fields.add(extraOf(NdefRecord.createUri(socialUrl)))
+        if (!medical.isEmpty) fields.add(RawBand.Extra(RawBand.MEDICAL, medicalPayload(medical).toByteArray()))
+        return rawMessage(raw.encode(uid, fields = fields))
     }
 
     private fun medicalPayload(m: MedicalProfile): String = listOf(
@@ -135,11 +131,14 @@ object WristbandWriter {
             ndef.connect()
             if (!ndef.isWritable) return WriteResult.ReadOnly
             val current = ndef.ndefMessage
-            val message = WristbandRecords.merge(current, medical, socialUrl)
+            val message = WristbandRecords.merge(expectedTagId.replace(":", ""), current, medical, socialUrl)
             val size = message.toByteArray().size
             if (size > ndef.maxSize) return WriteResult.TooLarge(size, ndef.maxSize)
             ndef.writeNdefMessage(message)
+            if (ndef.ndefMessage != message) return WriteResult.Failed("Could not verify the write. Scan again.")
             WriteResult.Written
+        } catch (e: IllegalArgumentException) {
+            WriteResult.Failed(e.message ?: "Invalid RAW band")
         } catch (e: TagLostException) {
             WriteResult.Failed("keep the wristband against the phone until it's done.")
         } catch (e: IOException) {

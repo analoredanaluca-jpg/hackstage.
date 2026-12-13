@@ -329,15 +329,18 @@ class FestivalNfcController(private val activity: ComponentActivity) {
                 formatable.connect()
             }
 
-            val capacity = ndef?.let { faceTicketCapacity(it.maxSize) } ?: 0
-            if (faceTemplate != null && (ndef == null || capacity <= 0)) {
-                postError(onError, "Face enrollment needs a formatted, writable NTAG215 or larger. No binding made.")
+            if (ndef != null && ndef.ndefMessage?.records?.any { it.tnf != android.nfc.NdefRecord.TNF_EMPTY } == true) {
+                postError(onError, "This band already contains data. Inspect it in Repair or use a blank band.")
+                return
+            }
+            if (faceTemplate != null && ndef == null) {
+                postError(onError, "For face enrollment use a formatted NTAG215 or larger.")
                 return
             }
             if (session != readerSession) return
             val bindResult = GateApiClient.bindWristbandBlocking(
                 faceTemplate = faceTemplate,
-                ticketCapacity = capacity,
+                capacity = ndef?.maxSize ?: 48, // Conservative limit before first format.
                 baseUrl = baseUrl,
                 passId = passId,
                 wristbandUid = uidHex,
@@ -350,19 +353,12 @@ class FestivalNfcController(private val activity: ComponentActivity) {
             }
 
             if (session != readerSession) return
-            val payloadToWrite = bindResult.nfcPayload
-            if (passId != bindResult.passId ||
-                !BandBinding(bindResult.wristbandUid, bindResult.passId, payloadToWrite).matches(uidHex)
-            ) {
-                postError(onError, "Unexpected binding response. Inspect the wristband before continuing.")
-                return
-            }
-            val face = decodeRecord(bindResult.faceRecord)
-            if ((face != null) != (faceTemplate != null)) {
+            val raw = bindResult.rawBand(uidHex, passId)
+            if ((raw.face != null) != (faceTemplate != null)) {
                 postError(onError, "Face record not confirmed. Inspect this band before continuing.")
                 return
             }
-            val ndefMessage = bandMessage(payloadToWrite, face)
+            val ndefMessage = ro.hackstage.band.rawMessage(raw.encode(uidHex))
 
             if (ndef != null) {
                 if (ndef.maxSize < ndefMessage.toByteArray().size) {
@@ -378,7 +374,7 @@ class FestivalNfcController(private val activity: ComponentActivity) {
                 formatable?.format(ndefMessage)
             }
 
-            val finalResult = bindResult.copy(faceRecord = "")
+            val finalResult = bindResult.copy(nfcPayload = "", bytesWritten = ndefMessage.byteArrayLength)
             mainHandler.post { onBoundAndWritten(finalResult) }
         } catch (e: Exception) {
             postError(

@@ -69,8 +69,9 @@ def gateway(network):
         read = method == "GET" and (path in ("/health", "/api/tickets") or
                                     re.fullmatch(r"/api/band/[a-zA-Z0-9]{1,64}", path))
         write = method == "POST" and path in ("/api/validate", "/api/bind", "/api/tickets/register",
-                                               "/api/tickets/portrait-status", "/api/band/repair")
-        face = method == "POST" and path in ("/api/band/face-bind", "/api/band/face-verify")
+                                               "/api/tickets/portrait-status", "/api/band/repair",
+                                               "/api/band/raw-bind", "/api/band/raw-repair")
+        face = method == "POST" and path in ("/api/band/raw-face-bind", "/api/band/face-bind", "/api/band/face-verify")
         if not (photo or read or write or (face and request.url.scheme == "https")):
             raise HTTPException(403)
         body = bytearray()

@@ -11,12 +11,18 @@ Open the repository root in Android Studio. Check-in is the home screen. Choose 
 
 From this directory on Windows, run ` .\gradlew.bat assembleDebug testDebugUnitTest`. On macOS or Linux, run `./gradlew assembleDebug testDebugUnitTest`.
 
+## RAW v2 rollout
+
+Deploy the updated API and HTTPS gateway before issuing or repairing bands. Build both Android projects from this checkout so they share the codec in `shared/`. Build QuestsApp with `.\gradlew.bat -p QuestsApp assembleDebug`. Refresh the scanner snapshot before offline use.
+
+New cards use a single binary NDEF payload. The chip supplies the UID. Older tickets remain readable. Upgrade them in Repair before stamping or changing a profile. A compatible reader is required for public medical fields and social links. Standard phone taps no longer launch the link automatically.
+
 ## NFC standby and wristband repair
 
 The gate ignores NFC on its home screen, in settings, during manual entry and while displaying a scan result. Opening the wristband scanner enables one scan for 30 seconds. Tap **Pauză NFC** to stop early. Lift the band and tap **Bilet următor** or **Scanează brățara** to arm it again. Each brand stamp also needs explicit confirmation.
 
 1. Choose **Repair wristband** and **Inspect**. Hold one band still. Inspection reports the UID, NDEF support, capacity and ticket structure where available. It does not check the guest in or increment the scan count.
-2. Verify the pass shown against the dashboard. Lift the band, select **Confirm repair** and tap the same band again. The app checks the binding and original records again, restores the signed ticket and preserves additional records.
+2. Verify the pass shown against the dashboard. Lift the band, select **Confirm repair** and tap the same band again. Review the byte count, visits, extra fields and face status. The app checks the binding and original data again before writing and verifying. It can recover a damaged signature if the restored bytes validate the original checksum. Conflicting tickets, uncertain data or insufficient storage stop the write. Repair can restore an enrolled face but cannot create one from a thumbnail.
 3. Wait for verification. After formatting, inspect again to verify the new ticket. If a band is read-only, too small or physically damaged, take it to the desk for replacement. Resolve conflicting or inactive bindings in the dashboard.
 
 Deploy the updated API and HTTPS gateway together. Without the repair endpoint, local diagnostics remain available and writes are blocked.

@@ -32,6 +32,12 @@ CREATE TABLE IF NOT EXISTS tickets (
     created_at        INTEGER NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS band_signing (
+    id INTEGER PRIMARY KEY CHECK(id = 1),
+    key_bytes BLOB NOT NULL CHECK(length(key_bytes) = 32)
+);
+INSERT OR IGNORE INTO band_signing VALUES (1, randomblob(32));
+
 CREATE TABLE IF NOT EXISTS wristbands (
     wristband_uid     TEXT PRIMARY KEY,
     pass_id           TEXT NOT NULL UNIQUE REFERENCES tickets(pass_id) ON DELETE CASCADE,

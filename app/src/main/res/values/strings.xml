@@ -41,5 +41,6 @@
     <string name="cache_paused">Cache gol · Sincronizare oprită</string>
     <string name="cache_cleared">Cache șters. Sincronizarea se reia la repornirea aplicației sau manual.</string>
     <string name="cache_resume">Reia sincronizarea</string>
+    <string name="damaged_band">Date NFC nevalide. Verifică brățara în Repair.</string>
 </resources>
 

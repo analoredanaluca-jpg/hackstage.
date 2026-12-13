@@ -2,6 +2,8 @@
 
 import android.nfc.NdefRecord
 import android.nfc.Tag
+import ro.hackstage.band.RawBand
+import ro.hackstage.band.readRaw
 import android.nfc.tech.Ndef
 import com.example.memelcscanare.gateJson
 import com.example.memelcscanare.gateClient
@@ -30,8 +32,14 @@ internal fun validServer(value: String): Boolean = runCatching {
         uri.path.isEmpty() && (uri.port == -1 || uri.port in 1..65535)
 }.getOrDefault(false)
 
-internal data class Lookup(val query: String? = null, val uid: String? = null, val face: BandBinding? = null) {
+internal data class Lookup(val query: String? = null, val uid: String? = null, val face: BandBinding? = null,
+    val raw: RawBand? = null, val damaged: Boolean = false) {
     fun faceCheck(server: String, result: ResultCard): FaceCheck? {
+        if (raw != null) {
+            if (uid == null || !server.startsWith("https://") || result.status != ScanStatus.Active ||
+                raw.passId != result.holder?.passId || raw.digest != result.bandDigest) return null
+            return FaceCheck(server, raw.passId, uid, raw.face ?: return null)
+        }
         val binding = face ?: return null
         if (result.status != ScanStatus.Active || result.holder?.passId != binding.passId ||
             uid == null || !binding.matches(uid) || !server.startsWith("https://")) return null
@@ -43,7 +51,8 @@ internal data class ResultCard(
     val holder: TicketHolder? = null,
     val scansToday: Int? = null,
     val validated: Boolean = false,
-    val queued: Boolean = false
+    val queued: Boolean = false,
+    val bandDigest: String? = null
 )
 
 internal fun readTag(tag: Tag): Lookup {
@@ -53,6 +62,13 @@ internal fun readTag(tag: Tag): Lookup {
 }
 
 internal fun bandLookup(uid: String?, records: Array<out NdefRecord>): Lookup {
+    try {
+        readRaw(uid.orEmpty(), records)?.let { return Lookup(uid = uid, raw = it) }
+    } catch (_: Exception) {
+        return Lookup(damaged = true)
+    }
+    if (records.firstOrNull()?.tnf == NdefRecord.TNF_UNKNOWN &&
+        records.first().payload.any { it.toInt() !in 32..126 }) return Lookup(damaged = true)
     val text = records.firstNotNullOfOrNull { record ->
         val bytes = record.payload
         val decoded = when {
@@ -71,6 +87,8 @@ internal fun bandLookup(uid: String?, records: Array<out NdefRecord>): Lookup {
         decoded?.trim()?.takeIf { it.isNotEmpty() }
     }
     // A signed band payload is not a ticket query. Look up the physical UID.
+    val storedUid = text?.split('|')?.getOrNull(3)
+    if (!storedUid.isNullOrBlank() && !storedUid.equals(uid, true)) return Lookup(damaged = true)
     return if (text != null && text.matches(Regex("[A-Za-z0-9._-]{1,128}"))) {
         Lookup(query = text, uid = uid)
     } else {
@@ -200,7 +218,8 @@ internal class FestivalApi(
     private fun JSONObject.today() = optInt("scans_today", -1).takeIf { it >= 0 }
 
     fun lookup(input: Lookup, scanId: String = UUID.randomUUID().toString()): ResultCard = try {
-        cache?.find(input) ?: resolve(input, scanId)
+        if (input.damaged) ResultCard(ScanStatus.DamagedBand)
+        else cache?.find(input) ?: resolve(input, scanId)
     } catch (_: ServerError) {
         ResultCard(ScanStatus.ServerError)
     } catch (_: IOException) {
@@ -233,7 +252,11 @@ internal class FestivalApi(
             return ResultCard(ScanStatus.InvalidResponse)
         }
         val active = band.getString("state") == "ACTIVE" && band.getString("status") == "CHECKED_IN"
-        return ResultCard(if (active) ScanStatus.Active else ScanStatus.Denied, band.toHolder())
+        val digest = band.optString("band_digest").ifEmpty { null }
+        if (input.raw != null && (digest != input.raw.digest || input.raw.passId != band.getString("pass_id"))) {
+            return ResultCard(ScanStatus.DamagedBand)
+        }
+        return ResultCard(if (active) ScanStatus.Active else ScanStatus.Denied, band.toHolder(), bandDigest = digest)
     }
 }
 

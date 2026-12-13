@@ -89,6 +89,12 @@ The Android `POST /api/tickets/register` endpoint still requires a document and 
 - **Sponsors** assigns a stable bit from 0 to 62 per sponsor. One set bit means the attendee visited that sponsor. Sponsored quest completions set the bit. The migration imports past completions once. Tickets use `sponsor_bitmap` as a nonnegative SQLite integer. JavaScript clients should use `BigInt("0x" + ticket.sponsor_hex)` from the ticket list to preserve high bits.
 - **Seed data** creates up to 500 deterministic demo passes starting at DEMO-0001. Choose a mix of all three stages or a single stage. Checked-in passes get active demo bands. Existing IDs, codes, CEIs and band UIDs are skipped. The avatars, fingerprints, visits and scan counts are synthetic. Demo passes appear in the same totals as other passes. For prechecked demo passes from PowerShell, use `.\.venv\Scripts\python.exe seed.py --count 10`. The original seven-example dataset and quests remain available separately via `init_central_db.py`.
 
+## RAW v2 wristbands
+
+Back up SQLite and keep the signing configuration consistent. Deploy the updated API and HTTPS proxy together, then update Gate and QuestsApp before resuming issuance. Startup adds a persistent random signing key in `band_signing` for installations without `FESTIVAL_SIGNING_KEY`. Protect the database and backups. Changing the signing key invalidates current signatures.
+
+The server still keys bindings by physical UID. The card omits that field. Ticket snapshots and band profiles include a digest of the signed section for online and offline verification. Existing bands need a physical tap in Repair to migrate. See [the layout and API contract](../API_HANDOFF.md#raw-v2-card-layout).
+
 ## Identity data
 
 The attendee key is the existing ticket's `pass_id`. Each field in `ticket_identity` is optional.

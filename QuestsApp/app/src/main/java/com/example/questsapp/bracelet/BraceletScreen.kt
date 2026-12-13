@@ -418,7 +418,7 @@ private fun CustomizeForm(
         Text("EMERGENCY MEDICAL INFO", color = Color.White, fontFamily = Anton, fontSize = 22.sp)
         Spacer(Modifier.height(6.dp))
         Text(
-            "Helps medics if something happens at the festival. Anyone who taps your wristband with a phone can read it, so only add what you're OK sharing.",
+            "Public, unencrypted data. A compatible reader is needed. Only add information you’re comfortable sharing.",
             color = MUTED, fontSize = 12.sp, lineHeight = 17.sp,
         )
         Spacer(Modifier.height(16.dp))
@@ -438,7 +438,7 @@ private fun CustomizeForm(
         }
         Spacer(Modifier.height(6.dp))
         Text(
-            "When someone taps your wristband with their phone, your Instagram, TikTok or Linktree opens.",
+            "A compatible wristband app can read your Instagram, TikTok or Linktree link. A normal phone tap won’t open it automatically.",
             color = MUTED, fontSize = 12.sp, lineHeight = 17.sp,
         )
         Spacer(Modifier.height(14.dp))

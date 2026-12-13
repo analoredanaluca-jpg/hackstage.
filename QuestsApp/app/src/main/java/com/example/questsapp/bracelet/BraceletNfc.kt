@@ -8,6 +8,8 @@ import android.nfc.NfcAdapter
 import android.nfc.Tag
 import android.nfc.TagLostException
 import android.nfc.tech.Ndef
+import ro.hackstage.band.readRaw
+import ro.hackstage.band.record
 import java.io.IOException
 import java.nio.charset.Charset
 
@@ -93,7 +95,12 @@ fun readWristband(tag: Tag): BraceletRead {
     return try {
         ndef.connect()
         val message = ndef.ndefMessage ?: ndef.cachedNdefMessage
-        BraceletRead.Scanned(tagId, BraceletParser.parsePoints(message), WristbandRecords.readCustomization(message))
+        val raw = readRaw(tagId.replace(":", ""), message?.records.orEmpty())
+        val details = if (raw == null) message else raw.extras.mapNotNull { it.record() }
+            .takeIf { it.isNotEmpty() }?.let { NdefMessage(it.toTypedArray()) }
+        BraceletRead.Scanned(tagId, BraceletParser.parsePoints(details), WristbandRecords.readCustomization(details))
+    } catch (_: IllegalArgumentException) {
+        BraceletRead.Error("Damaged or mismatched RAW band. Ask Gate to inspect it.")
     } catch (e: TagLostException) {
         BraceletRead.Error("Hold your phone against the wristband until the read finishes.")
     } catch (e: IOException) {

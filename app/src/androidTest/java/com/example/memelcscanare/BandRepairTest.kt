@@ -6,9 +6,11 @@ import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.*
 import org.junit.Assume.assumeTrue
 import org.junit.Test
+import ro.hackstage.band.*
 
 class BandRepairTest {
-    private val binding = BandBinding("0401", "PASS-1", "PASS-1|A|GA|0401|abcdef123456")
+    private val binding = RepairBinding("0401", "PASS-1", "SFMCAQYCUEFTUy0xR0GHEuqibtL28AAAAAAAAAAAWvFM5w==")
+    private val legacy = "PASS-1|A|GA|0401|abcdef123456"
     private val brand = NdefRecord.createMime("application/vnd.hackstage.brands-v1", byteArrayOf(0,0,0,0,0,0,0,5))
     private fun text(body: String) = NdefRecord.createTextRecord("en", body)
 
@@ -21,16 +23,31 @@ class BandRepairTest {
         val plan = requireNotNull(planRepair(active, original, 500, true).plan)
         assertEquals(active, getRepairBinding(server, active.uid))
         assertTrue(planRepair(active, NdefMessage(plan.replacement.toByteArray()), 500, true).verified)
-        assertEquals(brand, plan.replacement.records[1])
+        assertEquals(7L, readRaw(active.uid, plan.replacement.records)!!.visits)
         assertTrue(runCatching { getRepairBinding(server, "00FF00FF") }.exceptionOrNull() is BandProblem)
+    }
+
+    @Test fun issuePlainBandThroughGateway() {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("photoFixture") == "true")
+        val server = "https://127.0.0.1:18443"
+        val uid = "04ABCDEF110022"
+        val pass = "PASS-0005"
+        val result = GateApiClient.bindWristbandBlocking(server, pass, uid, capacity = 144)
+        val raw = result.rawBand(uid, pass)
+        assertNull(raw.face)
+        assertEquals(getRepairBinding(server, uid).raw().digest, raw.digest)
+        val card = rawMessage(raw.encode(uid, 1L shl 62))
+        assertTrue(planRepair(getRepairBinding(server, uid), card, 144, true).verified)
+        val wrong = com.example.scannermemelc.bandLookup("04000000", card.records)
+        assertTrue(wrong.damaged)
     }
 
     @Test fun diagnoseOfflineWithoutDisplayingRawPayloads() {
         assertEquals("No ticket record", localBandStatus(binding.uid, null))
         assertEquals("Legacy or incomplete ticket", localBandStatus(binding.uid, NdefMessage(text("PASS-1"))))
-        assertEquals("Stored UID mismatch", localBandStatus("AAFF", NdefMessage(text(binding.payload))))
+        assertEquals("Stored UID mismatch", localBandStatus("AAFF", NdefMessage(text(legacy))))
         assertEquals("Signed ticket present · Brand record present",
-            localBandStatus(binding.uid, NdefMessage(text(binding.payload), brand)))
+            localBandStatus(binding.uid, NdefMessage(text(legacy), brand)))
     }
 
     @Test fun legacyAndIncompleteTicketsKeepBrandAndQuestRecords() {
@@ -38,7 +55,10 @@ class BandRepairTest {
         for (old in listOf("PASS-1", "PASS-1|A|", "PASS-1|A|VIP|0401", "PASS-1|A|GA|0401|bad")) {
             val card = NdefMessage(text(old), brand, points)
             val plan = requireNotNull(planRepair(binding, card, 500, true).plan)
-            assertEquals(NdefMessage(text(binding.payload), brand, points), plan.replacement)
+            val raw = readRaw(binding.uid, plan.replacement.records)!!
+            assertEquals(5L, raw.visits)
+            assertEquals(points, raw.extras.single().record())
+            assertEquals(1, plan.replacement.records.size)
             assertTrue(planRepair(binding, plan.replacement, 500, true).verified)
             assertNull(planRepair(binding, plan.replacement, 500, true).plan)
             assertEquals(plan, planRepair(binding, NdefMessage(card.toByteArray()), 500, true).plan)
@@ -49,8 +69,33 @@ class BandRepairTest {
     @Test fun restoreMissingTicketAndRequireConfirmationToFormat() {
         assertTrue(planRepair(binding, null, null, true).plan!!.format)
         assertFalse(planRepair(binding, null, 500, true).plan!!.format)
-        assertEquals(NdefMessage(text(binding.payload), brand),
-            planRepair(binding, NdefMessage(brand), 500, true).plan!!.replacement)
+        val restored = planRepair(binding, NdefMessage(brand), 500, true).plan!!.replacement
+        assertEquals(5L, readRaw(binding.uid, restored.records)!!.visits)
+    }
+
+    @Test fun convertSignedCardAndKeepCustomization() {
+        val uri = NdefRecord.createUri("https://instagram.com/demo")
+        val medical = text("MED A:test")
+        val old = NdefMessage(text(legacy), uri, medical, brand)
+        val message = planRepair(binding, old, 492, true).plan!!.replacement
+        assertTrue(message.byteArrayLength < old.byteArrayLength)
+        val raw = readRaw(binding.uid, message.records)!!
+        assertEquals(listOf(uri, medical), raw.extras.map { it.record() })
+        assertNull(planRepair(binding, message, 492, true).plan)
+        assertNull(planRepair(binding, NdefMessage(message.records.first(), brand), 492, true).plan)
+        assertNull(planRepair(binding, old, 40, true).plan)
+    }
+
+    @Test fun recoverDamagedSignatureButNeverInventMissingVisits() {
+        val bytes = binding.raw().encode(binding.uid, 5)
+        val damaged = bytes.clone()
+        damaged[19] = (damaged[19].toInt() xor 1).toByte()
+        val plan = planRepair(binding, rawMessage(damaged), 492, true).plan!!
+        assertEquals(rawMessage(bytes), plan.replacement)
+        damaged[29] = 0
+        assertNull(planRepair(binding, rawMessage(damaged), 492, true).plan)
+        val interrupted = rawMessage(bytes.copyOf(20))
+        assertNotNull(planRepair(binding, interrupted, 492, true).plan)
     }
 
     @Test fun protectOtherCardsAndUnwritableData() {

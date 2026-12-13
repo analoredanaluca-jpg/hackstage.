@@ -93,7 +93,8 @@ data class BindResult(
     val wristbandUid: String,
     val nfcPayload: String,
     val message: String,
-    val faceRecord: String = ""
+    val bandDigest: String = "",
+    val bytesWritten: Int = 0
 )
 
 data class RegisterTicketResult(

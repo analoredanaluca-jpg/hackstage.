@@ -7,6 +7,7 @@ plugins {
 }
 
 android {
+    sourceSets.getByName("main").kotlin.srcDir("../shared")
     namespace = "com.example.scannermemelc"
     compileSdk {
         version = release(37)

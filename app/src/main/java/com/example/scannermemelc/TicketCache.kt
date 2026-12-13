@@ -16,12 +16,12 @@ import java.util.zip.ZipOutputStream
 
 /** No retained ticket list. Read only the compressed bucket for the scanned key. */
 internal class TicketCache(private val file: File, private val server: String) {
-    private data class Header(val count: Int, val buckets: Int)
+    private data class Header(val count: Int, val buckets: Int, val raw: Boolean)
 
     private fun ZipFile.header(): Header? {
-        val entry = getEntry("v1") ?: return null
+        val entry = getEntry("v2") ?: getEntry("v1") ?: return null
         return DataInputStream(getInputStream(entry)).use {
-            if (it.readUTF() != server) null else Header(it.readInt(), it.readInt()).also { h ->
+            if (it.readUTF() != server) null else Header(it.readInt(), it.readInt(), entry.name == "v2").also { h ->
                 if (h.buckets <= 0 || h.count < 0) throw IOException("Invalid cache header")
             }
         }
@@ -47,9 +47,11 @@ internal class TicketCache(private val file: File, private val server: String) {
                     val name = data.readUTF()
                     val id = data.readUTF()
                     val tier = data.readUTF()
+                    val digest = if (header.raw) data.readUTF().ifEmpty { null } else null
                     if (candidate == key) {
+                        if (input.raw != null && (input.raw.passId != id || digest != input.raw.digest)) return@use null
                         val decision = ScanStatus.entries.firstOrNull { it.name == status } ?: return@use null
-                        found = ResultCard(decision, TicketHolder(name, id, tier))
+                        found = ResultCard(decision, TicketHolder(name, id, tier), bandDigest = digest)
                         break
                     }
                 }
@@ -92,14 +94,15 @@ internal class TicketCache(private val file: File, private val server: String) {
             }
             if (uid != null) {
                 val active = status == "CHECKED_IN" && row.optString("band_state") == "ACTIVE"
-                add("B" + uid.uppercase(), ResultCard(if (active) ScanStatus.Active else ScanStatus.Denied, holder))
+                add("B" + uid.uppercase(), ResultCard(if (active) ScanStatus.Active else ScanStatus.Denied, holder,
+                    bandDigest = row.optionalKey("band_digest")))
             }
         }
         val temp = File.createTempFile("tickets-", ".tmp", file.parentFile)
         try {
             ZipOutputStream(temp.outputStream().buffered()).use { zip ->
                 val data = DataOutputStream(zip)
-                zip.putNextEntry(ZipEntry("v1"))
+                zip.putNextEntry(ZipEntry("v2"))
                 data.writeUTF(server)
                 data.writeInt(rows.length())
                 data.writeInt(bucketCount)
@@ -115,6 +118,7 @@ internal class TicketCache(private val file: File, private val server: String) {
                         data.writeUTF(holder.name)
                         data.writeUTF(holder.passId)
                         data.writeUTF(holder.ticketType)
+                        data.writeUTF(card.bandDigest.orEmpty())
                     }
                     zip.closeEntry()
                 }

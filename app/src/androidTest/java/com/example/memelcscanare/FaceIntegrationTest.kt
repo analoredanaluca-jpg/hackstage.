@@ -12,6 +12,7 @@ import com.example.scannermemelc.bandLookup
 import org.junit.Assert.*
 import org.junit.Assume.assumeTrue
 import org.junit.Test
+import ro.hackstage.band.*
 
 class FaceIntegrationTest {
     private val uid = "04AA11BB22CC33"
@@ -21,21 +22,13 @@ class FaceIntegrationTest {
     @Test fun onlyOneCorrectlyBoundEncryptedRecordIsUsable() {
         val text = "$pass|A|GA|$uid|abcdef123456"
         val face = faceRecord(ByteArray(SEALED_SIZE))
-        val card = bandMessage(text, face)
-        assertTrue(faceTicketCapacity(492) >= text.length)
-        assertTrue(faceTicketCapacity(144) <= 0)
-        val ticket = card.records.first()
+        val ticket = NdefRecord.createTextRecord("en", text)
+        val card = NdefMessage(ticket, face)
         assertNull(bandLookup(uid, arrayOf(ticket)).face)
         assertNull(bandLookup(uid, arrayOf(ticket, face, face)).face)
         assertNull(bandLookup("04FFFF", card.records).face)
         assertNull(bandLookup(uid, arrayOf(ticket, NdefRecord.createExternal("hackstage", "face1", ByteArray(3)))).face)
-        val binding = requireNotNull(bandLookup(uid, card.records).face)
-        val brand = NdefRecord.createMime("application/vnd.hackstage.brands-v1", ByteArray(8))
-        val original = NdefMessage(ticket, brand)
-        val restored = planRepair(binding, original, 492, true).plan!!.replacement
-        assertEquals(NdefMessage(ticket, brand, face), restored)
-        assertTrue(planRepair(binding, restored, 492, true).verified)
-        assertNull(planRepair(binding, original, 144, true).plan)
+        assertNotNull(bandLookup(uid, card.records).face)
     }
 
     // Synthetic images and disposable HTTPS fixture only.
@@ -62,11 +55,27 @@ class FaceIntegrationTest {
         val other = ArcFace.embed(context, b)
         assertEquals(320, reference.size)
         val response = GateApiClient.bindWristbandBlocking(server, pass, uid,
-            faceTemplate = reference, ticketCapacity = faceTicketCapacity(492))
+            faceTemplate = reference, capacity = 391)
         assertTrue(response.message, response.ok)
-        val message = bandMessage(response.nfcPayload, requireNotNull(decodeRecord(response.faceRecord)))
+        val raw = response.rawBand(uid, pass)
+        val message = rawMessage(raw.encode(uid))
+        assertEquals(391, message.byteArrayLength)
+        assertTrue(bandLookup("04FFFF", message.records).damaged)
+        val binding = getRepairBinding(server, uid)
+        val lost = NdefMessage(NdefRecord.createTextRecord("en", pass))
+        assertEquals(message, planRepair(binding, lost, 391, true).plan!!.replacement)
+        assertNull(planRepair(binding, lost, 390, true).plan)
         val input = bandLookup(uid, NdefMessage(message.toByteArray()).records)
-        assertEquals(getRepairBinding(server, uid), input.face)
+        assertEquals(binding.raw().digest, input.raw?.digest)
+        val cache = java.io.File(context.cacheDir, "raw-fixture.zip")
+        try {
+            val api = FestivalApi(server, cache)
+            assertTrue(api.sync())
+            val offline = com.example.scannermemelc.TicketCache(cache, server).find(input)!!
+            assertNotNull(input.faceCheck(server, offline))
+        } finally {
+            cache.delete()
+        }
         val active = FestivalApi(server).lookup(input)
         assertEquals(ScanStatus.Active, active.status)
         assertNull(input.faceCheck(server, active.copy(status = ScanStatus.Denied)))

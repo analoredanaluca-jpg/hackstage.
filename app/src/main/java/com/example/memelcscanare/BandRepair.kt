@@ -7,6 +7,12 @@ import android.nfc.tech.IsoDep
 import android.nfc.tech.Ndef
 import android.nfc.tech.NdefFormatable
 import com.example.scannermemelc.isBrandRecord
+import android.util.Base64
+import ro.hackstage.band.RawBand
+import ro.hackstage.band.extraOf
+import ro.hackstage.band.isRaw
+import ro.hackstage.band.rawMessage
+import ro.hackstage.band.readRaw
 import org.json.JSONObject
 import java.io.IOException
 
@@ -22,24 +28,40 @@ internal data class BandBinding(val uid: String, val passId: String, val payload
 
 internal class BandProblem(message: String) : Exception(message)
 
-internal fun getRepairBinding(server: String, uid: String): BandBinding {
+internal data class RepairBinding(val uid: String, val passId: String, val payload: String) {
+    fun raw() = RawBand.decode(uid, Base64.decode(payload, Base64.NO_WRAP))
+}
+
+internal fun BindResult.rawBand(uid: String, pass: String): RawBand {
+    require(ok && wristbandUid.equals(uid, true) && passId == pass) { "Binding mismatch. Inspect the band." }
+    val raw = RepairBinding(uid, pass, nfcPayload).raw()
+    require(raw.passId == pass && raw.digest == bandDigest) { "Invalid RAW binding. Inspect the band." }
+    return raw
+}
+
+internal fun getRepairBinding(server: String, uid: String): RepairBinding {
     try {
-        gateJson("$server/api/band/repair", JSONObject().put("wristband_uid", uid)).use { response ->
+        gateJson("$server/api/band/raw-repair", JSONObject().put("format", 2).put("wristband_uid", uid)).use { response ->
             val json = JSONObject(response.body?.string().orEmpty())
             when (response.code) {
-                403, 405 -> throw BandProblem("Repair unavailable. Check the gate API and gateway version.")
+                403, 405 -> throw BandProblem("RAW v2 repair unavailable. Update both the gate API and gateway.")
                 404 -> throw BandProblem(if (json.optString("detail") == "Not Found")
                     "Update the gate API to enable repairs." else
                     "No wristband binding. Check the dashboard or use normal check-in for a new band.")
                 409 -> throw BandProblem(json.optString("detail", "Inactive wristband. Check the dashboard."))
                 200 -> {
-                    val binding = BandBinding(json.getString("wristband_uid"), json.getString("pass_id"),
-                        json.getString("nfc_payload"), decodeRecord(json.optString("face_record", "")))
-                    if (json.optBoolean("ok") && binding.matches(uid)) return binding
+                    val binding = RepairBinding(json.getString("wristband_uid"), json.getString("pass_id"),
+                        json.getString("nfc_payload"))
+                    if (json.optBoolean("ok") && json.optInt("format") == 2 && binding.uid.equals(uid, true)) {
+                        val raw = binding.raw()
+                        if (raw.passId == binding.passId && raw.digest == json.getString("band_digest")) return binding
+                    }
                 }
             }
             throw BandProblem("The server could not confirm this binding. No data written.")
         }
+    } catch (_: IllegalArgumentException) {
+        throw BandProblem("Invalid RAW response. No data written.")
     } catch (_: IOException) {
         throw BandProblem("Cannot reach the gate server. Check the connection and inspect again.")
     } catch (_: org.json.JSONException) {
@@ -48,7 +70,7 @@ internal fun getRepairBinding(server: String, uid: String): BandBinding {
 }
 
 internal data class RepairPlan(
-    val binding: BandBinding,
+    val binding: RepairBinding,
     val original: NdefMessage?,
     val replacement: NdefMessage,
     val format: Boolean
@@ -76,6 +98,13 @@ private fun ticketText(record: NdefRecord): String? {
 /** Only show the record structure. Untrusted card contents are not operator instructions. */
 internal fun localBandStatus(uid: String, message: NdefMessage?): String {
     val records = message?.records.orEmpty()
+    if (records.any(::isRaw)) {
+        val raw = runCatching { readRaw(uid, records) }.getOrNull()
+            ?: return "Unreadable RAW data · Check version, integrity and physical UID"
+        return "RAW v2 · ${message!!.byteArrayLength} bytes used · ${raw.visits.countOneBits()} visits\n" +
+            (if (raw.face != null) "Encrypted face present" else "No face enrollment") +
+            " · ${raw.extras.size} extra fields"
+    }
     val first = records.firstOrNull()
     val ticket = when {
         first == null || isBrandRecord(first) || isFaceRecord(first) -> ""
@@ -105,46 +134,66 @@ internal fun localBandStatus(uid: String, message: NdefMessage?): String {
     }
 }
 
-internal fun planRepair(binding: BandBinding, message: NdefMessage?, capacity: Int?, writable: Boolean): BandReport {
-    val records = message?.records.orEmpty().toMutableList()
-    val first = records.firstOrNull()
-    val old = when {
-        first == null || isBrandRecord(first) || isFaceRecord(first) -> ""
-        else -> ticketText(first) ?: return BandReport("Unrecognized first record. Inspect the band at the desk.")
+internal fun planRepair(binding: RepairBinding, message: NdefMessage?, capacity: Int?, writable: Boolean): BandReport {
+    val records = message?.records.orEmpty()
+    val target = binding.raw()
+    if (target.passId != binding.passId) return BandReport("Server ticket mismatch. Inspect again.")
+    var visits = target.visits
+    val extras: List<RawBand.Extra>
+    val action: String
+    var removing = records.any(::isFaceRecord) && target.face == null
+    if (records.any(::isRaw)) {
+        val current = runCatching { readRaw(binding.uid, records) }.getOrNull()
+        val old = current ?: records.singleOrNull()?.takeIf { it.id.isEmpty() }
+            ?.let { target.recover(binding.uid, it.payload) }
+            ?: return BandReport("RAW data is damaged, mixed or belongs to another UID. Cannot safely preserve it. Replace the band.")
+        if (old.passId != binding.passId) return BandReport("Ticket conflict. Check the binding at the desk.")
+        visits = visits or old.visits
+        extras = old.extras
+        removing = old.face != null && target.face == null
+        action = if (current == null) "Rebuild damaged RAW ticket" else "Refresh RAW ticket"
+    } else {
+        val first = records.firstOrNull()
+        val missing = first == null || isBrandRecord(first) || isFaceRecord(first)
+        val old = if (missing) "" else ticketText(requireNotNull(first))
+            ?: return BandReport("Unknown first record. No changes made.")
+        val fields = old.split('|')
+        if (old.isNotBlank() && !fields.first().equals(binding.passId, true)) {
+            return BandReport("Ticket conflict. Check the binding at the desk.")
+        }
+        if (fields.size >= 4 && fields[3].isNotBlank() && !fields[3].equals(binding.uid, true)) {
+            return BandReport("The stored UID belongs to another card. Check the binding at the desk.")
+        }
+        val tail = records.drop(if (missing) 0 else 1)
+        for (brand in tail.filter(::isBrandRecord)) {
+            val bytes = brand.payload
+            if (bytes.size != 8 || bytes[0] < 0) return BandReport("Damaged sponsor data. No changes made.")
+            visits = visits or java.nio.ByteBuffer.wrap(bytes).long
+        }
+        val other = tail.filterNot { isBrandRecord(it) || isFaceRecord(it) || it.tnf == NdefRecord.TNF_EMPTY }
+        if (other.any { ticketText(it)?.count { c -> c == '|' }?.let { n -> n >= 3 } == true }) {
+            return BandReport("Multiple ticket records. Review the band at the desk.")
+        }
+        extras = other.map(::extraOf)
+        action = when {
+            capacity == null -> "Format and restore RAW ticket"
+            old.isBlank() -> "Restore missing ticket as RAW v2"
+            else -> "Convert legacy ticket to RAW v2"
+        }
     }
-    val fields = old.split('|')
-    if (old.isNotBlank() && !fields.first().equals(binding.passId, true)) {
-        return BandReport("The ticket on the card differs from the server. Check the binding at the desk.")
-    }
-    if (fields.size >= 4 && fields[3].isNotBlank() && !fields[3].equals(binding.uid, true)) {
-        return BandReport("The stored UID belongs to another card. Check the binding at the desk.")
-    }
-    val faces = records.filter(::isFaceRecord)
-    val restoreFace = binding.face != null && faces.singleOrNull() != binding.face
-    if (!restoreFace && old == binding.payload && first?.tnf == NdefRecord.TNF_WELL_KNOWN && first.payload[0] >= 0) {
-        return BandReport("Ticket matches the server. " + if (writable) "No repair needed." else
-            "Read-only band. Replace it if more writes are needed.", verified = true)
+    val updated = rawMessage(target.encode(binding.uid, visits, extras))
+    val used = updated.byteArrayLength
+    val face = if (target.face != null) "Restore encrypted face" else "No server face enrollment"
+    if (updated == message) {
+        return BandReport("RAW v2 matches the server. " + if (writable) "No repair needed." else "Read-only band.", verified = true)
     }
     if (!writable) return BandReport("Read-only band. Request a replacement at the desk.")
-    val ticket = NdefRecord.createTextRecord("en", binding.payload)
-    if (first == null || isBrandRecord(first) || isFaceRecord(first)) records.add(0, ticket) else records[0] = ticket
-    if (restoreFace) {
-        records.removeAll(::isFaceRecord)
-        records.add(requireNotNull(binding.face))
-    }
-    val updated = NdefMessage(records.toTypedArray())
-    if (capacity != null && updated.byteArrayLength > capacity) {
-        return BandReport("Too small. Repair needs ${updated.byteArrayLength} bytes. Use a larger wristband.")
-    }
-    val diagnosis = when {
-        capacity == null -> "Unformatted band. Repair will format it and write the ticket."
-        old.isBlank() -> "Missing ticket. Repair will restore it."
-        fields.size < 5 -> "Incomplete or legacy ticket. Repair will restore the signed ticket."
-        else -> "Outdated ticket. Repair will refresh the signed ticket."
-    }
-    val summary = if (restoreFace) "Restore the signed ticket and encrypted face record." else diagnosis
-    return BandReport(summary + if (records.size > 1) " Other records will be kept." else "",
-        RepairPlan(binding, message, updated, capacity == null))
+    if (capacity != null && used > capacity) return BandReport("Needs $used bytes · ${used-capacity} bytes short. No changes made.")
+    val before = message?.byteArrayLength ?: 0
+    val free = capacity?.let { " · ${it-used} bytes free" }.orEmpty()
+    val summary = "$action\n$before → $used bytes$free\n${visits.countOneBits()} visits · ${extras.size} extra fields\n" +
+        if (removing) "Remove stale face data · No server enrollment" else face
+    return BandReport(summary, RepairPlan(binding, message, updated, capacity == null))
 }
 
 internal fun Tag.bandUid() = id?.joinToString("") { "%02X".format(it) }.orEmpty()
@@ -181,6 +230,7 @@ internal fun serviceBand(tag: Tag, server: String, approved: RepairPlan?, active
         if (approved != report.plan || !active()) return@use BandReport("Card data changed. Inspect again.")
         it.writeNdefMessage(approved.replacement)
         if (it.ndefMessage != approved.replacement) return@use BandReport("Verification failed. Inspect again before use.")
-        BandReport("Ticket restored and verified. Other records were preserved.", verified = true)
+        BandReport("RAW v2 restored and verified. Visits and extra fields preserved.\n" +
+            localBandStatus(uid, approved.replacement), verified = true)
     }
 }

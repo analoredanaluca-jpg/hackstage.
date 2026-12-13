@@ -62,7 +62,7 @@ class BandRepairActivity : ComponentActivity() {
                             Icon(Icons.Default.Build, null, tint = MaterialTheme.colorScheme.primary)
                             Text("Repair wristband", style = MaterialTheme.typography.headlineSmall)
                         }
-                        Text("Check a damaged or older festival band. Inspection leaves the card and scan count unchanged.")
+                        Text("Inspect, restore or upgrade to RAW v2. Inspection leaves the card and scan count unchanged.")
                         val result = report
                         val plan = result?.plan
                         Card(shape = RoundedCornerShape(20.dp),
@@ -78,7 +78,11 @@ class BandRepairActivity : ComponentActivity() {
                                     else -> "NFC paused. Choose Inspect to start."
                                 }, color = if (result?.verified == true) ScanGreen else MaterialTheme.colorScheme.onSurface)
                                 if (plan != null && !waiting && !busy) {
-                                    Text("Pass ${plan.binding.passId} · ${plan.replacement.byteArrayLength} bytes")
+                                    Text("Pass ${plan.binding.passId}", style = MaterialTheme.typography.titleMedium)
+                                    val used = plan.replacement.byteArrayLength
+                                    if (plan.original != null && plan.original.byteArrayLength > used) {
+                                        Text("Save ${plan.original.byteArrayLength - used} bytes", color = ScanGreen)
+                                    }
                                     Text("Lift the band first. Confirm only if this is the correct pass.")
                                 }
                             }
@@ -188,6 +192,7 @@ class BandRepairActivity : ComponentActivity() {
             if (session == token) {
                 stopReader()
                 standby.enter()
+                if (approved != null && result.verified) details = "UID $uid"
                 report = result
             }
         }
