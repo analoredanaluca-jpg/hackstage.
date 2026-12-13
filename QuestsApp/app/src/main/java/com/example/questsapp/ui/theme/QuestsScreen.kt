@@ -24,7 +24,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.questsapp.data.GOAL
 import com.example.questsapp.data.QuestsViewModel
+import com.example.questsapp.R
 import kotlinx.coroutines.delay
+
+/** Cât de vizibilă e poza de fundal (poza de la Quests e luminoasă, de zi, deci mai transparentă). */
+private const val QUESTS_BACKDROP_ALPHA = 0.09f
+
+/** Cât de jos coboară poza de fundal de sus (Quests și Rewards). */
+val BACKDROP_HEIGHT = 620.dp
 
 @Composable
 fun QuestsScreen(vm: QuestsViewModel, onOpenRoute: (String) -> Unit, onBack: () -> Unit) {
@@ -42,10 +49,20 @@ fun QuestsScreen(vm: QuestsViewModel, onOpenRoute: (String) -> Unit, onBack: () 
     }
     val timer = "%02dh : %02dm : %02ds".format(left / 3600, (left % 3600) / 60, left % 60)
 
-    Column(
+    Box(
         Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
+    ) {
+    // Poza de fundal sus, alb-negru și palidă, care se stinge în fundal spre jos.
+    PhotoBackdrop(
+        R.drawable.bg_quests,
+        alpha = QUESTS_BACKDROP_ALPHA,
+        modifier = Modifier.fillMaxWidth().height(BACKDROP_HEIGHT),
+    )
+    Column(
+        Modifier
+            .fillMaxWidth()
             .padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 56.dp)
     ) {
         BrandHeader()
@@ -143,6 +160,7 @@ fun QuestsScreen(vm: QuestsViewModel, onOpenRoute: (String) -> Unit, onBack: () 
                 Spacer(Modifier.height(10.dp))
             }
         }
+    }
     }
 }
 

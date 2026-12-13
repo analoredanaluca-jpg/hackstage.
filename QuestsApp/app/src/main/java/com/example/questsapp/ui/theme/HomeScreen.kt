@@ -1,14 +1,6 @@
 package com.example.questsapp.ui
 
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.ColorFilter
-import androidx.compose.ui.graphics.ColorMatrix
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.res.painterResource
 import com.example.questsapp.R
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
@@ -42,32 +34,6 @@ private val FESTIVAL_START: LocalDateTime = LocalDateTime.of(2027, 7, 7, 0, 0)
 
 /** Cât de vizibilă e poza de fundal (0 = deloc, 1 = complet). Mai mare = se vede mai tare. */
 private const val FIREWORKS_ALPHA = 0.16f
-
-@Composable
-private fun FireworksBackdrop(modifier: Modifier) {
-    Box(modifier.clipToBounds()) {
-        Image(
-            painter = painterResource(R.drawable.bg_fireworks),
-            contentDescription = null,
-            contentScale = ContentScale.Crop,
-            alignment = Alignment.TopCenter,
-            // Poza e deja alb-negru; filtrul garantează asta și dacă e înlocuită cu una color.
-            colorFilter = ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) }),
-            modifier = Modifier.fillMaxSize().alpha(FIREWORKS_ALPHA),
-        )
-        // Sus se topește din fundal (unde se termină videoul), jos se stinge din nou în fundal.
-        Box(
-            Modifier.fillMaxSize().background(
-                Brush.verticalGradient(
-                    0f to BG,
-                    0.22f to BG.copy(alpha = 0f),
-                    0.75f to BG.copy(alpha = 0f),
-                    1f to BG,
-                )
-            )
-        )
-    }
-}
 private val CARD_PADDING = PaddingValues(horizontal = 24.dp, vertical = 22.dp)
 
 private enum class HomeDestination { QUESTS, REWARDS, BRACELET }
@@ -130,10 +96,15 @@ fun HomeScreen(
     ) {
     if (videoHeightPx > 0) {
         // Poza cu artificii, alb-negru și foarte palidă, în spatele secțiunii de sub "EXPLORE" (ca pe site-ul BP)
-        FireworksBackdrop(
-            Modifier
+        PhotoBackdrop(
+            R.drawable.bg_fireworks,
+            alpha = FIREWORKS_ALPHA,
+            fadeInUntil = 0.22f,
+            fadeOutFrom = 0.75f,
+            alignment = Alignment.TopCenter,
+            modifier = Modifier
                 .matchParentSize()
-                .padding(top = with(density) { videoHeightPx.toDp() })
+                .padding(top = with(density) { videoHeightPx.toDp() }),
         )
         HeroVideoBackground(
             Modifier
