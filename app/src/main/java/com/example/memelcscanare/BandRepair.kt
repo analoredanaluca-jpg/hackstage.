@@ -4,6 +4,7 @@ import android.nfc.NdefMessage
 import android.nfc.NdefRecord
 import android.nfc.Tag
 import android.nfc.tech.IsoDep
+import android.nfc.tech.MifareUltralight
 import android.nfc.tech.Ndef
 import android.nfc.tech.NdefFormatable
 import com.example.scannermemelc.isBrandRecord
@@ -237,5 +238,134 @@ internal fun serviceBand(tag: Tag, server: String, approved: RepairPlan?, active
         if (it.ndefMessage != approved.replacement) return@use BandReport("Verification failed. Inspect again before use.")
         BandReport("RAW v2 restored and verified. Visits and extra fields preserved.\n" +
             localBandStatus(uid, approved.replacement), verified = true)
+    }
+}
+
+internal fun emptyNdefMessage(): NdefMessage =
+    NdefMessage(NdefRecord(NdefRecord.TNF_EMPTY, ByteArray(0), ByteArray(0), ByteArray(0)))
+
+internal fun isBlankNdefMessage(message: NdefMessage?): Boolean =
+    message == null || message.records.none { it.tnf != NdefRecord.TNF_EMPTY }
+
+internal fun lastType2UserPage(maxSize: Int, ultralightType: Int): Int {
+    val fromNdef = if (maxSize >= 4) 4 + (maxSize / 4) - 1 else 3
+    val hardLimit = when (ultralightType) {
+        MifareUltralight.TYPE_ULTRALIGHT -> 15
+        MifareUltralight.TYPE_ULTRALIGHT_C -> 39
+        else -> fromNdef
+    }
+    return minOf(fromNdef, hardLimit).coerceAtLeast(3)
+}
+
+internal sealed interface ClearServerResult {
+    data class Cleared(val previousPassId: String?) : ClearServerResult
+    data object AlreadyUnbound : ClearServerResult
+    data class Failed(val message: String) : ClearServerResult
+}
+
+internal fun parseClearBandResponse(statusCode: Int, body: String?): ClearServerResult {
+    if (statusCode == 200) {
+        return runCatching {
+            val json = JSONObject(body.orEmpty())
+            if (!json.optBoolean("ok")) {
+                ClearServerResult.Failed("Server rejected band clear.")
+            } else if (json.optBoolean("cleared")) {
+                ClearServerResult.Cleared(json.optString("pass_id").ifBlank { null })
+            } else {
+                ClearServerResult.AlreadyUnbound
+            }
+        }.getOrElse {
+            ClearServerResult.Failed("Unexpected response from server.")
+        }
+    }
+    return when (statusCode) {
+        403, 404, 405 -> ClearServerResult.Failed(
+            "Server does not support /api/band/clear (HTTP $statusCode). Update the server or unbind in the dashboard."
+        )
+        else -> ClearServerResult.Failed("Server returned HTTP $statusCode while clearing binding.")
+    }
+}
+
+internal fun clearBandOnServer(server: String, uid: String): ClearServerResult = try {
+    gateJson("$server/api/band/clear", JSONObject().put("wristband_uid", uid)).use { response ->
+        parseClearBandResponse(response.code, response.body?.string())
+    }
+} catch (_: IOException) {
+    ClearServerResult.Failed("Cannot reach the gate server to release any old binding.")
+} catch (_: org.json.JSONException) {
+    ClearServerResult.Failed("Unexpected response from the gate server.")
+}
+
+internal fun clearAndFormatBand(tag: Tag, server: String, active: () -> Boolean): BandReport {
+    val uid = tag.bandUid()
+    if (uid.isBlank() || IsoDep.get(tag) != null) {
+        return BandReport("Use a festival wristband. ID and payment cards are unsupported.")
+    }
+    val ndef = Ndef.get(tag)
+    val formatter = if (ndef == null) NdefFormatable.get(tag) else null
+    if (ndef == null && formatter == null) {
+        return BandReport("NDEF unavailable. Try another reader or replace this band.")
+    }
+
+    val empty = emptyNdefMessage()
+    var zeroedPages = 0
+    if (ndef != null) {
+        val (maxSize, ndefType) = ndef.use {
+            it.connect()
+            if (!it.isWritable) return BandReport("Read-only band. Cannot clear or format.")
+            it.maxSize to it.type
+        }
+        if (!active()) throw BandProblem("Interrupted. Hold the band still and try again.")
+        if (ndefType == Ndef.NFC_FORUM_TYPE_2) {
+            MifareUltralight.get(tag)?.use { ul ->
+                ul.connect()
+                val lastPage = lastType2UserPage(maxSize, ul.type)
+                if (lastPage >= 4) {
+                    // Reset page 4 to an empty NDEF TLV so Ndef.writeNdefMessage succeeds even on damaged tags.
+                    ul.writePage(4, byteArrayOf(0x03, 0x00, 0xFE.toByte(), 0x00))
+                    zeroedPages++
+                    val zeros = ByteArray(4)
+                    for (page in 5..lastPage) {
+                        if (!active()) throw BandProblem("Interrupted. Hold the band still and try again.")
+                        ul.writePage(page, zeros)
+                        zeroedPages++
+                    }
+                }
+            }
+        }
+        if (!active()) throw BandProblem("Interrupted. Hold the band still and try again.")
+        ndef.use {
+            it.connect()
+            it.writeNdefMessage(empty)
+            if (!isBlankNdefMessage(it.ndefMessage)) {
+                return BandReport("Verification failed. Card still contains NDEF data. Try again.")
+            }
+        }
+    } else {
+        requireNotNull(formatter).use {
+            it.connect()
+            if (!active()) throw BandProblem("Interrupted. Hold the band still and try again.")
+            it.format(empty)
+        }
+    }
+
+    val zeroSummary = if (zeroedPages > 0) {
+        "Cleared $zeroedPages pages (${zeroedPages * 4} bytes) to 0 and formatted blank."
+    } else {
+        "Formatted with an empty NDEF message."
+    }
+    return when (val serverResult = clearBandOnServer(server, uid)) {
+        is ClearServerResult.Cleared -> BandReport(
+            "$zeroSummary\nReleased previous binding (${serverResult.previousPassId ?: uid}). Ready to encode with a new ID.",
+            verified = true
+        )
+        ClearServerResult.AlreadyUnbound -> BandReport(
+            "$zeroSummary\nNo active server binding found. Ready to encode with a new ID.",
+            verified = true
+        )
+        is ClearServerResult.Failed -> BandReport(
+            "$zeroSummary\nCard NFC is blank, but server binding could not be cleared: ${serverResult.message}",
+            verified = false
+        )
     }
 }

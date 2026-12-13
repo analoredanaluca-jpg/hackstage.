@@ -57,15 +57,19 @@ class ProxyTest(unittest.TestCase):
                     ),
                 ):
                     ver = client.get("/api/version")
+                    cleared = client.post("/api/band/clear", json={"wristband_uid": "04A1B2C3D4"})
                 self.assertEqual(ver.status_code, 200)
                 self.assertEqual(ver.headers["x-gate-proxy-version"], GATEWAY_VERSION)
                 payload = ver.json()
                 self.assertEqual(payload["api_version"], API_VERSION)
                 self.assertEqual(payload["gateway_version"], GATEWAY_VERSION)
                 self.assertTrue(payload["via_gateway"])
+                self.assertEqual(cleared.status_code, 200)
+                self.assertTrue(cleared.json()["cleared"])
             with TestClient(gate, base_url="https://gate", client=("192.168.9.3", 5500)) as outside:
                 self.assertEqual(outside.get(path).status_code, 403)
                 self.assertEqual(outside.get("/api/version").status_code, 403)
+                self.assertEqual(outside.post("/api/band/clear", json={"wristband_uid": "04A1B2C3D4"}).status_code, 403)
 
 
 if __name__ == "__main__":

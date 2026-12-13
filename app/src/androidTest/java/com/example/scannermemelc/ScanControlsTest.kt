@@ -41,13 +41,14 @@ class ScanControlsTest {
                 }
             }
         }
-        for (text in listOf("Scan in", "Scan out", "Bilet următor", "Test Guest")) {
+        for (text in listOf("Scan in", "Scan out", "Verifică fața", "Bilet următor", "Test Guest")) {
             compose.onNodeWithText(text).assertIsDisplayed()
         }
         compose.runOnIdle { assertEquals(0, actions.size) }
         compose.onNodeWithText(if (expected == ScanDirection.IN) "Scan in" else "Scan out").performClick()
         compose.onNodeWithText("Scan in").assertDoesNotExist()
         compose.onNodeWithText("Scan out").assertDoesNotExist()
+        compose.onNodeWithText("Verifică fața").assertIsDisplayed()
         compose.runOnIdle { assertEquals(listOf(expected), actions) }
     }
 }

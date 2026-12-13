@@ -17,8 +17,8 @@ android {
         applicationId = "ro.hackstage.checkin"
         minSdk = 24
         targetSdk = 37
-        versionCode = 2
-        versionName = "2.0.0"
+        versionCode = 4
+        versionName = "2.2.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -43,7 +43,7 @@ android {
     sourceSets.getByName("debug").assets.srcDir("face-models")
     sourceSets.getByName("androidTest").assets.srcDir("face-test-assets")
     defaultConfig.buildConfigField("String", "GATE_URL", "\"\"")
-    defaultConfig.buildConfigField("String", "REQUIRED_SERVER_VERSION", "\"2.0.0\"")
+    defaultConfig.buildConfigField("String", "REQUIRED_SERVER_VERSION", "\"2.1.0\"")
     buildTypes {
         debug {
             if (gateHost != null) buildConfigField("String", "GATE_URL", "\"https://$gateHost:8443\"")

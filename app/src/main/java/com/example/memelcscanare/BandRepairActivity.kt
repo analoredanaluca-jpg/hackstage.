@@ -42,6 +42,8 @@ class BandRepairActivity : ComponentActivity() {
     private var details by mutableStateOf("")
     private var waiting by mutableStateOf(false)
     private var busy by mutableStateOf(false)
+    private var clearingMode by mutableStateOf(false)
+    private var confirmClear by mutableStateOf(false)
     private var timeout: Job? = null
     @Volatile private var session = 0
 
@@ -55,6 +57,31 @@ class BandRepairActivity : ComponentActivity() {
                     isBackEnabled = busy,
                     onBackCompleted = { if (!busy) finish() }
                 )
+                if (confirmClear) {
+                    AlertDialog(
+                        onDismissRequest = { confirmClear = false },
+                        title = { Text("Clear & format card to 0?") },
+                        text = {
+                            Text(
+                                "Erases all user data on the card to 0, formats it as blank, and clears any active server binding for its UID so you can reencode it with a new ID."
+                            )
+                        },
+                        confirmButton = {
+                            Button(
+                                onClick = { confirmClear = false; arm(null, clear = true) },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.error,
+                                    contentColor = MaterialTheme.colorScheme.onError
+                                )
+                            ) {
+                                Text("Clear card")
+                            }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { confirmClear = false }) { Text("Cancel") }
+                        }
+                    )
+                }
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                     Column(Modifier.safeDrawingPadding().verticalScroll(rememberScrollState()).padding(20.dp),
                         verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -62,7 +89,7 @@ class BandRepairActivity : ComponentActivity() {
                             Icon(Icons.Default.Build, null, tint = MaterialTheme.colorScheme.primary)
                             Text("Repair wristband", style = MaterialTheme.typography.headlineSmall)
                         }
-                        Text("Inspect, restore or upgrade to RAW v2. Inspection leaves the card and scan count unchanged.")
+                        Text("Inspect, restore, upgrade to RAW v2, or clear a card to 0 for reencoding. Inspection leaves the card and scan count unchanged.")
                         val result = report
                         val plan = result?.plan
                         Card(shape = RoundedCornerShape(20.dp),
@@ -72,10 +99,11 @@ class BandRepairActivity : ComponentActivity() {
                                 if (busy || waiting) LinearProgressIndicator(Modifier.fillMaxWidth())
                                 Text(when {
                                     busy -> "Keep the band still against the phone…"
+                                    waiting && clearingMode -> "Tap the wristband to clear all data to 0 and format it."
                                     waiting && plan != null -> "Tap the same band again and hold it still to repair."
                                     waiting -> "Tap one wristband to inspect it."
                                     result != null -> result.detail
-                                    else -> "NFC paused. Choose Inspect to start."
+                                    else -> "NFC paused. Choose Inspect or Clear & format to 0 to start."
                                 }, color = if (result?.verified == true) ScanGreen else MaterialTheme.colorScheme.onSurface)
                                 if (plan != null && !waiting && !busy) {
                                     Text("Pass ${plan.binding.passId}", style = MaterialTheme.typography.titleMedium)
@@ -95,6 +123,13 @@ class BandRepairActivity : ComponentActivity() {
                             }
                             OutlinedButton(onClick = { arm(null) }, modifier = Modifier.fillMaxWidth()) {
                                 Text(if (result == null) "Inspect" else "Inspect again")
+                            }
+                            OutlinedButton(
+                                onClick = { confirmClear = true },
+                                modifier = Modifier.fillMaxWidth(),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)
+                            ) {
+                                Text("Clear & format to 0")
                             }
                         }
                         TextButton(onClick = { finish() }, modifier = Modifier.fillMaxWidth(), enabled = !busy) {
@@ -117,6 +152,7 @@ class BandRepairActivity : ComponentActivity() {
         if (waiting || busy) runCatching { adapter?.disableReaderMode(this) }
         waiting = false
         busy = false
+        clearingMode = false
     }
 
     override fun onPause() {
@@ -126,7 +162,7 @@ class BandRepairActivity : ComponentActivity() {
         super.onPause()
     }
 
-    private fun arm(approved: RepairPlan?) {
+    private fun arm(approved: RepairPlan?, clear: Boolean = false) {
         if (waiting || busy) return
         if (approved == null) {
             report = null
@@ -139,11 +175,12 @@ class BandRepairActivity : ComponentActivity() {
         }
         val token = ++session
         standby.leave()
+        clearingMode = clear
         waiting = true
         try {
             nfc.enableReaderMode(this, { tag ->
                 runOnUiThread {
-                    if (token == session && waiting && hasWindowFocus()) process(tag, approved, token)
+                    if (token == session && waiting && hasWindowFocus()) process(tag, approved, clear, token)
                 }
             }, NfcAdapter.FLAG_READER_NFC_A or NfcAdapter.FLAG_READER_NFC_B or
                 NfcAdapter.FLAG_READER_NO_PLATFORM_SOUNDS, null)
@@ -162,7 +199,7 @@ class BandRepairActivity : ComponentActivity() {
         }
     }
 
-    private fun process(tag: Tag, approved: RepairPlan?, token: Int) {
+    private fun process(tag: Tag, approved: RepairPlan?, clear: Boolean, token: Int) {
         timeout?.cancel()
         waiting = false
         busy = true
@@ -180,7 +217,11 @@ class BandRepairActivity : ComponentActivity() {
         lifecycleScope.launch {
             val result = withContext(Dispatchers.IO) {
                 try {
-                    serviceBand(tag, server, approved) { session == token }
+                    if (clear) {
+                        clearAndFormatBand(tag, server) { session == token }
+                    } else {
+                        serviceBand(tag, server, approved) { session == token }
+                    }
                 } catch (e: BandProblem) {
                     BandReport(e.message.orEmpty())
                 } catch (_: FormatException) {
@@ -192,7 +233,11 @@ class BandRepairActivity : ComponentActivity() {
             if (session == token) {
                 stopReader()
                 standby.enter()
-                if (approved != null && result.verified) details = "UID $uid"
+                if (clear && result.verified) {
+                    details = "UID ${uid.ifEmpty { "unavailable" }}\nBlank NDEF · Cleared to 0"
+                } else if (approved != null && result.verified) {
+                    details = "UID $uid"
+                }
                 report = result
             }
         }

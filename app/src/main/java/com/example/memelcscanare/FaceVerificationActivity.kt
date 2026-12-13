@@ -87,7 +87,18 @@ class FaceVerificationActivity : ComponentActivity() {
         setContent {
             ScannerMemelcTheme {
                 Surface(Modifier.fillMaxSize()) {
-                    Verification(check, foreground, ::finish)
+                    Verification(
+                        check = check,
+                        foreground = foreground,
+                        onMatchResult = { match ->
+                            setResult(RESULT_OK, Intent().apply {
+                                putExtra("similar", match.similar)
+                                match.score?.let { putExtra("similarity", it) }
+                                match.threshold?.let { putExtra("threshold", it) }
+                            })
+                        },
+                        done = ::finish
+                    )
                 }
             }
         }
@@ -158,7 +169,12 @@ internal fun MatchMeter(match: FaceMatch) {
 }
 
 @Composable
-private fun Verification(check: FaceCheck, foreground: Boolean, done: () -> Unit) {
+private fun Verification(
+    check: FaceCheck,
+    foreground: Boolean,
+    onMatchResult: (FaceMatch) -> Unit,
+    done: () -> Unit
+) {
     val context = LocalContext.current
     var result by rememberSaveable { mutableStateOf<FaceMatch?>(null) }
     var failure by rememberSaveable { mutableStateOf("") }
@@ -225,7 +241,9 @@ private fun Verification(check: FaceCheck, foreground: Boolean, done: () -> Unit
                             failure = "Nu s-a detectat o singură față clară în 30 de secunde."
                         } else {
                             comparing = true
-                            result = withContext(Dispatchers.IO) { check.compare(probe) }
+                            val match = withContext(Dispatchers.IO) { check.compare(probe) }
+                            result = match
+                            onMatchResult(match)
                         }
                     } catch (e: CancellationException) {
                         throw e

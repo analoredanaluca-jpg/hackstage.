@@ -558,3 +558,24 @@ class ManagementTest(unittest.TestCase):
         self.assertIn("raw-v2", body["capabilities"])
         self.assertIn("directional-scans", body["capabilities"])
         self.assertIn("printed-portraits", body["capabilities"])
+
+    def test_clear_band_allows_reencoding_new_pass(self):
+        c = self.client
+        uid = "04A1B2C3D4"
+        self.assertEqual(c.get(f"/api/band/{uid}").json()["pass_id"], "PASS-0006")
+        # Clearing releases the bound wristband and reverts PASS-0006 to PRECHECKED.
+        cleared = c.post("/api/band/clear", json={"wristband_uid": uid})
+        self.assertEqual(cleared.status_code, 200, cleared.text)
+        self.assertEqual(cleared.json(), {"ok": True, "cleared": True, "wristband_uid": uid, "pass_id": "PASS-0006"})
+        self.assertEqual(c.get(f"/api/band/{uid}").status_code, 404)
+        self.assertEqual(self.ticket("PASS-0006")["status"], "PRECHECKED")
+        # Clearing an unbound UID is a safe no-op.
+        again = c.post("/api/band/clear", json={"wristband_uid": uid})
+        self.assertEqual(again.status_code, 200)
+        self.assertFalse(again.json()["cleared"])
+        # The same physical wristband can now be bound to a different pass ID.
+        rebound = c.post("/api/band/raw-bind", json={
+            "format": 2, "capacity": 492, "pass_id": "PASS-0001", "wristband_uid": uid,
+        })
+        self.assertEqual(rebound.status_code, 200, rebound.text)
+        self.assertEqual(c.get(f"/api/band/{uid}").json()["pass_id"], "PASS-0001")

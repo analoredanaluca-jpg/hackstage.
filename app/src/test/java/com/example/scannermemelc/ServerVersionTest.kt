@@ -98,8 +98,8 @@ class ServerVersionTest {
 
     @Test
     fun buildConfigVersionMetadataIsSet() {
-        assertEquals("2.0.0", GateAppVersion.appVersion)
-        assertEquals("2.0.0", GateAppVersion.requiredServerVersion)
-        assertTrue(GateAppVersion.appCode >= 2)
+        assertEquals("2.2.0", GateAppVersion.appVersion)
+        assertEquals("2.1.0", GateAppVersion.requiredServerVersion)
+        assertTrue(GateAppVersion.appCode >= 4)
     }
 }

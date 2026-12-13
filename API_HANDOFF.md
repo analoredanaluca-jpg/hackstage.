@@ -25,7 +25,7 @@ $uid = '04A1B2C3D4'
 Invoke-RestMethod "$base/api/band/$uid" -TimeoutSec 5 | Select-Object pass_id, tier, state, status
 ```
 
-The health check returns `{"ok":true,"api_version":"2.0.0"}`. `GET /api/version` returns `api_version`, `min_gate_version`, `raw_format`, `face_model`, `capabilities`, and `via_gateway` (plus `gateway_version` when served through `gate_proxy.py`). Gate displays its own version (`2.0.0`), the required server version (`>= 2.0.0`), and the detected server/gateway version in the header, sync dialog, and **Setări scanner**. Open `http://127.0.0.1:8000/docs` for the live Swagger interface.
+The health check returns `{"ok":true,"api_version":"2.1.0"}`. `GET /api/version` returns `api_version`, `min_gate_version`, `raw_format`, `face_model`, `capabilities`, and `via_gateway` (plus `gateway_version` when served through `gate_proxy.py`). Gate displays its own version (`2.2.0`), the required server version (`>= 2.1.0`), and the detected server/gateway version in the header, sync dialog, and **Setări scanner**. Open `http://127.0.0.1:8000/docs` for the live Swagger interface.
 
 ## Change the server on the phone
 

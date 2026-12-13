@@ -45,6 +45,11 @@ class RepairRequest(BaseModel):
     wristband_uid: str
 
 
+class ClearBandRequest(BaseModel):
+    wristband_uid: str
+    device_id: str = "SCANNER-1"
+
+
 class ValidateRequest(BaseModel):
     query: str
     document_only: bool = False
@@ -335,6 +340,35 @@ def repair_band(req: RepairRequest):
     if row["state"] != "ACTIVE" or row["status"] != "CHECKED_IN":
         raise HTTPException(409, f"Band {row['state']}, ticket {row['status']}. Check the dashboard.")
     return raw_band.response(key, row, row["wristband_uid"], row["sealed"])
+
+
+@app.post("/api/band/clear")
+def clear_band(req: ClearBandRequest):
+    uid = req.wristband_uid.strip().upper()
+    if not uid.isascii() or not uid.isalnum() or len(uid) > 64:
+        raise HTTPException(422, "Invalid physical UID.")
+    with transaction() as conn:
+        band = conn.execute(
+            "SELECT wristband_uid, pass_id, state FROM wristbands WHERE UPPER(wristband_uid) = ?",
+            (uid,),
+        ).fetchone()
+        if not band:
+            return {"ok": True, "cleared": False, "wristband_uid": uid, "pass_id": None}
+        pass_id = band["pass_id"]
+        conn.execute("DELETE FROM wristbands WHERE wristband_uid = ?", (band["wristband_uid"],))
+        conn.execute(
+            "UPDATE tickets SET status='PRECHECKED', checked_in_at=NULL WHERE pass_id=? AND status='CHECKED_IN'",
+            (pass_id,),
+        )
+        record_event(
+            conn,
+            "BAND_CLEARED",
+            pass_id,
+            req.device_id,
+            {"wristband_uid": band["wristband_uid"], "previous_state": band["state"]},
+            band["wristband_uid"],
+        )
+        return {"ok": True, "cleared": True, "wristband_uid": band["wristband_uid"], "pass_id": pass_id}
 
 
 @app.get("/api/band/{wristband_uid}")

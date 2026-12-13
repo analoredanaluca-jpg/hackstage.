@@ -1,7 +1,7 @@
 """Server API and HTTPS gateway version metadata."""
 
-API_VERSION = "2.0.0"
-GATEWAY_VERSION = "2.0.0"
+API_VERSION = "2.1.0"
+GATEWAY_VERSION = "2.1.0"
 MIN_GATE_VERSION = "2.0.0"
 
 CAPABILITIES = (
@@ -11,6 +11,7 @@ CAPABILITIES = (
     "document-first",
     "printed-portraits",
     "face-verify",
+    "band-clear",
 )
 
 

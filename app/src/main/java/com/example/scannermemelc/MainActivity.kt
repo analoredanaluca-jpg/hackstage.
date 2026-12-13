@@ -1,5 +1,6 @@
 ﻿package com.example.scannermemelc
 
+import android.content.Intent
 import android.media.AudioManager
 import android.media.ToneGenerator
 import android.net.ConnectivityManager
@@ -25,12 +26,14 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.ui.draw.clip
 import com.example.scannermemelc.ui.theme.ScanGreen
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import java.util.Locale
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.getValue
@@ -103,11 +106,21 @@ class MainActivity : ComponentActivity() {
     private val networkPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) startSync()
     }
+    private val faceCheckLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val data = result.data
+        if (result.resultCode == RESULT_OK && data != null && data.hasExtra("similar")) {
+            faceVerified = data.getBooleanExtra("similar", false)
+            faceScore = if (data.hasExtra("similarity")) data.getDoubleExtra("similarity", 0.0) else null
+        }
+    }
     private val adapter by lazy { getSystemService(NfcManager::class.java)?.defaultAdapter }
     private val status = mutableStateOf(ScanStatus.Waiting)
     private var photo by mutableStateOf<Painter?>(null)
     private var photoStatus by mutableStateOf("")
     private var faceCheck by mutableStateOf<FaceCheck?>(null)
+    private var faceVerified by mutableStateOf<Boolean?>(null)
+    private var faceScore by mutableStateOf<Double?>(null)
+    private var verifyingFace by mutableStateOf(false)
     private var counting by mutableStateOf(false)
     private var counts by mutableStateOf<ResultCard?>(null)
     private var confirmed by mutableStateOf<ScanDirection?>(null)
@@ -297,6 +310,8 @@ class MainActivity : ComponentActivity() {
         currentLookup = null
         ticket.value = null
         faceCheck = null
+        faceVerified = null
+        faceScore = null
         photo = null
         photoStatus = ""
         queued = false
@@ -381,7 +396,13 @@ class MainActivity : ComponentActivity() {
             adapter?.isEnabled != true -> ScanStatus.Disabled
             else -> ScanStatus.Paused
         }
-        status.value = idleStatus
+        val returningFromFaceCheck = verifyingFace
+        verifyingFace = false
+        if (returningFromFaceCheck && ticket.value != null) {
+            timer.postDelayed(clearTicket, 30_000L)
+        } else {
+            status.value = idleStatus
+        }
         scanTone = try {
             ToneGenerator(AudioManager.STREAM_MUSIC, 100)
         } catch (_: RuntimeException) {
@@ -462,7 +483,11 @@ class MainActivity : ComponentActivity() {
     override fun onPause() {
         brandOpen = false
         brandBit = null
-        resetTicket()
+        if (verifyingFace) {
+            pauseScanning()
+        } else {
+            resetTicket()
+        }
         quiet.leave()
         scanTone?.release()
         scanTone = null
@@ -513,9 +538,16 @@ class MainActivity : ComponentActivity() {
                 TicketScreen(
                     onVerify = faceCheck?.let { check ->
                         {
-                            if (faceCheck === check && !counting) startActivity(check.intent(this@MainActivity))
+                            if (faceCheck === check && !counting) {
+                                verifyingFace = true
+                                pauseScanning()
+                                timer.removeCallbacks(clearTicket)
+                                faceCheckLauncher.launch(check.intent(this@MainActivity))
+                            }
                         }
                     },
+                    faceVerified = faceVerified,
+                    faceScore = faceScore,
                     onBrand = { resetTicket(); brandResult = ""; brandOpen = true },
                     holder = ticket.value,
                     photo = photo,
@@ -578,6 +610,8 @@ fun TicketScreen(
     onNextTicket: () -> Unit,
     onPauseScanner: () -> Unit = {},
     onVerify: (() -> Unit)? = null,
+    faceVerified: Boolean? = null,
+    faceScore: Double? = null,
     syncLabel: String = "",
     rejected: Int = 0,
     pending: Int = 0,
@@ -729,7 +763,7 @@ fun TicketScreen(
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         GateButton(onClick = { onConfirm(holder, ScanDirection.IN) },
                             modifier = Modifier.weight(1f).heightIn(min = 52.dp)) { Text("Scan in") }
-                        androidx.compose.material3.OutlinedButton(onClick = { onConfirm(holder, ScanDirection.OUT) },
+                        OutlinedButton(onClick = { onConfirm(holder, ScanDirection.OUT) },
                             modifier = Modifier.weight(1f).heightIn(min = 52.dp)) { Text("Scan out") }
                     }
                 } else {
@@ -743,10 +777,42 @@ fun TicketScreen(
                     Text("$action · $message", color = if (!counting && !queued && scanIn == null) colors.error else colors.primary)
                 }
             }
+            if (!short) {
+                if (faceVerified != null) {
+                    val scoreText = faceScore?.let { " (${String.format(Locale.US, "%.2f", it)})" }.orEmpty()
+                    Text(
+                        text = (if (faceVerified) "Față verificată · Fețe similare" else "Potrivire neconfirmată") + scoreText,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = if (faceVerified) ScanGreen else colors.error
+                    )
+                }
+                if (onVerify != null) {
+                    if (faceVerified == null && !compact) {
+                        Text(
+                            "Cu acordul persoanei, camera verifică automat fața.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.onSurfaceVariant
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = onVerify,
+                        enabled = !counting,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                    ) {
+                        Text(if (faceVerified == null) "Verifică fața" else "Verifică fața din nou")
+                    }
+                } else if (active && !compact) {
+                    Text(
+                        "Verificare facială indisponibilă",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.onSurfaceVariant
+                    )
+                }
+            }
             Row(verticalAlignment = Alignment.CenterVertically) {
-                if (onVerify != null && confirmed == null) {
+                if (short && onVerify != null) {
                     androidx.compose.material3.TextButton(onClick = onVerify, modifier = Modifier.weight(1f)) {
-                        Text("Verifică fața cu acord")
+                        Text("Verifică fața")
                     }
                 }
                 GateButton(

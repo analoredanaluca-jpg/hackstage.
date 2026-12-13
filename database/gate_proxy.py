@@ -73,7 +73,7 @@ def gateway(network):
                                     re.fullmatch(r"/api/band/[a-zA-Z0-9]{1,64}", path))
         write = method == "POST" and path in ("/api/validate", "/api/scans", "/api/bind", "/api/tickets/register",
                                                "/api/tickets/portrait-status", "/api/band/repair",
-                                               "/api/band/raw-bind", "/api/band/raw-repair")
+                                               "/api/band/raw-bind", "/api/band/raw-repair", "/api/band/clear")
         face = method == "POST" and path in ("/api/band/raw-face-bind", "/api/band/face-bind", "/api/band/face-verify")
         if not (photo or read or write or (face and request.url.scheme == "https")):
             raise HTTPException(403)
