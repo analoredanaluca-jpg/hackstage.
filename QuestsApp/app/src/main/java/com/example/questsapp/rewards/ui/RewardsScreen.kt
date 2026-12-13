@@ -1,5 +1,7 @@
 package com.example.questsapp.rewards.ui
 
+import com.example.questsapp.ui.grain
+import com.example.questsapp.ui.APP_GRAIN_ALPHA
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -152,7 +154,7 @@ fun RewardsScreen(
                     .align(Alignment.BottomCenter)
                     .padding(20.dp)
                     .clip(RoundedCornerShape(16.dp))
-                    .background(CARD_ELEVATED)
+                    .background(CARD_ELEVATED).grain(APP_GRAIN_ALPHA)
                     .border(1.dp, BORDER, RoundedCornerShape(16.dp))
                     .clickable { vm.consumeMessage() }
                     .padding(horizontal = 16.dp, vertical = 12.dp)
@@ -245,7 +247,7 @@ private fun FilterRow(selected: RewardFilter, onSelect: (RewardFilter) -> Unit) 
             Box(
                 Modifier
                     .clip(CircleShape)
-                    .background(if (on) GREEN else CARD)
+                    .background(if (on) GREEN else CARD).grain(APP_GRAIN_ALPHA)
                     .border(1.dp, if (on) GREEN else BORDER, CircleShape)
                     .clickable { onSelect(f) }
                     .padding(horizontal = 16.dp, vertical = 10.dp)
@@ -450,7 +452,7 @@ private fun StepperButton(text: String, enabled: Boolean, onClick: () -> Unit) {
         Modifier
             .size(40.dp)
             .clip(CircleShape)
-            .background(if (enabled) CARD_ELEVATED else CARD)
+            .background(if (enabled) CARD_ELEVATED else CARD).grain(APP_GRAIN_ALPHA)
             .border(1.dp, BORDER, CircleShape)
             .clickable(enabled = enabled, onClick = onClick),
         contentAlignment = Alignment.Center,
@@ -481,7 +483,7 @@ private fun SuccessDialog(
             Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(14.dp))
-                .background(CARD_ELEVATED)
+                .background(CARD_ELEVATED).grain(APP_GRAIN_ALPHA)
                 .border(1.dp, GREEN_BORDER, RoundedCornerShape(14.dp))
                 .padding(vertical = 16.dp),
             contentAlignment = Alignment.Center,

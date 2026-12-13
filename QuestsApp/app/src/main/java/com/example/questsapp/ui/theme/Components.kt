@@ -99,13 +99,20 @@ private val NOISE_TILE: Bitmap by lazy {
  */
 private const val USE_ORIGINAL_GRAIN = true
 
-/** Cât de vizibilă e textura originală (0 = deloc, 1 = complet). Mai mare = se vede mai tare. */
-private const val ORIGINAL_GRAIN_ALPHA = 0.06f
+/** Cât de vizibilă e textura pe carduri (0 = deloc, 1 = complet). Mai mare = se vede mai tare. */
+const val CARD_GRAIN_ALPHA = 0.06f
+
+/** Cât de vizibilă e textura pe restul aplicației (fundal, video, poze, butoane, dialoguri). */
+const val APP_GRAIN_ALPHA = 0.035f
 
 /** Mărimea unui pixel din textura originală, în dp (1 = ca pe site). */
 private const val ORIGINAL_GRAIN_DP = 1f
 
-fun Modifier.grain(): Modifier = composed {
+/**
+ * Textura de nisip, desenată în SPATELE conținutului (deci niciodată peste text).
+ * Pune-o după `.background(...)` pe orice suprafață opacă.
+ */
+fun Modifier.grain(alpha: Float = CARD_GRAIN_ALPHA): Modifier = composed {
     val tile: Bitmap? =
         if (USE_ORIGINAL_GRAIN) ImageBitmap.imageResource(R.drawable.grain).asAndroidBitmap() else null
     drawWithCache {
@@ -113,7 +120,9 @@ fun Modifier.grain(): Modifier = composed {
         val scale = (if (tile != null) ORIGINAL_GRAIN_DP else GRAIN_DP) * density
         val paint = Paint().apply {
             isFilterBitmap = true
-            if (tile != null) alpha = (ORIGINAL_GRAIN_ALPHA * 255).toInt()
+            // Textura generată are deja intensitatea ei; o scalăm proporțional.
+            this.alpha = if (tile != null) (alpha * 255).toInt()
+            else ((alpha / CARD_GRAIN_ALPHA) * 255).toInt().coerceIn(0, 255)
             shader = BitmapShader(bitmap, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT).apply {
                 setLocalMatrix(Matrix().apply { setScale(scale, scale) })
             }
@@ -158,6 +167,8 @@ fun PhotoBackdrop(
                 )
             )
         )
+        // Nisipul aplicației și peste poză (marginile ei opace ar acoperi nisipul din fundal).
+        Box(Modifier.fillMaxSize().grain(APP_GRAIN_ALPHA))
     }
 }
 
@@ -211,7 +222,7 @@ private fun cardBorderBrush(color: Color): Brush {
 
 @Composable
 fun Pill(text: String, bg: Color, fg: Color, modifier: Modifier = Modifier, bordered: Boolean = false) {
-    var m = modifier.clip(CircleShape).background(bg)
+    var m = modifier.clip(CircleShape).background(bg).grain(APP_GRAIN_ALPHA)
     if (bordered) m = m.border(1.dp, BORDER, CircleShape)
     Box(m.padding(horizontal = 12.dp, vertical = 6.dp)) {
         Text(text, color = fg, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 0.4.sp)
@@ -224,7 +235,7 @@ fun Chip(text: String, icon: ImageVector? = null, iconTint: Color = MUTED) {
     Row(
         Modifier
             .clip(RoundedCornerShape(8.dp))
-            .background(CARD_ELEVATED)
+            .background(CARD_ELEVATED).grain(APP_GRAIN_ALPHA)
             .border(1.dp, BORDER, RoundedCornerShape(8.dp))
             .padding(horizontal = 10.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -267,7 +278,7 @@ fun BrandHeader() {
         Row(
             Modifier
                 .clip(CircleShape)
-                .background(CARD_ELEVATED)
+                .background(CARD_ELEVATED).grain(APP_GRAIN_ALPHA)
                 .border(1.dp, BORDER, CircleShape)
                 .padding(horizontal = 10.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,

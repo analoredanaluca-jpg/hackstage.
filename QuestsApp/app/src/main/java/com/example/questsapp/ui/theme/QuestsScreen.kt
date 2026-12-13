@@ -169,7 +169,7 @@ private fun TabPill(text: String, selected: Boolean, modifier: Modifier, onClick
     Box(
         modifier
             .clip(CircleShape)
-            .background(if (selected) GREEN else CARD)
+            .background(if (selected) GREEN else CARD).grain(APP_GRAIN_ALPHA)
             .border(1.dp, if (selected) GREEN else BORDER, CircleShape)
             .clickable(onClick = onClick)
             .padding(vertical = 12.dp),

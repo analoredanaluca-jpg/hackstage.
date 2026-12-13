@@ -99,6 +99,8 @@ fun HeroVideoBackground(modifier: Modifier = Modifier) {
                 )
             )
         )
+        // Nisipul aplicației și peste video.
+        Box(Modifier.fillMaxSize().grain(APP_GRAIN_ALPHA))
     }
 }
 

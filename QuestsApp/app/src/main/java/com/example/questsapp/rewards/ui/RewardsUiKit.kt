@@ -1,5 +1,8 @@
 package com.example.questsapp.rewards.ui
 
+import com.example.questsapp.ui.grain
+import com.example.questsapp.ui.APP_GRAIN_ALPHA
+import com.example.questsapp.ui.CARD_GRAIN_ALPHA
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -88,7 +91,7 @@ fun ActionButton(
         modifier
             .fillMaxWidth()
             .clip(CircleShape)
-            .background(if (enabled) color else CARD_ELEVATED)
+            .background(if (enabled) color else CARD_ELEVATED).grain(APP_GRAIN_ALPHA)
             .border(1.dp, if (enabled) color else BORDER, CircleShape)
             .clickable(enabled = enabled, onClick = onClick)
             .padding(vertical = 13.dp),
@@ -138,7 +141,7 @@ fun DarkDialog(
                 .then(if (fullWidth) Modifier.padding(16.dp) else Modifier)
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(24.dp))
-                .background(CARD)
+                .background(CARD).grain(CARD_GRAIN_ALPHA)
                 .border(1.dp, BORDER, RoundedCornerShape(24.dp))
                 .padding(22.dp),
             content = content,

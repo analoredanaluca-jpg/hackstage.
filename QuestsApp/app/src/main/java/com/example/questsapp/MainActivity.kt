@@ -1,5 +1,7 @@
 package com.example.questsapp
 
+import com.example.questsapp.ui.grain
+import com.example.questsapp.ui.APP_GRAIN_ALPHA
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -53,7 +55,7 @@ fun AppNav() {
     val nav = rememberNavController()
     val vm: QuestsViewModel = koinViewModel()
 
-    Box(Modifier.fillMaxSize().background(BG).systemBarsPadding()) {
+    Box(Modifier.fillMaxSize().background(BG).grain(APP_GRAIN_ALPHA).systemBarsPadding()) {
         NavHost(navController = nav, startDestination = "home") {
             composable("home") {
                 HomeScreen(

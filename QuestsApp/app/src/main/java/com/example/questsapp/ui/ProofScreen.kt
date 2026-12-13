@@ -166,7 +166,7 @@ fun ProofScreen(vm: QuestsViewModel, questId: Int, onBack: () -> Unit) {
                             Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(14.dp))
-                                .background(CARD_ELEVATED)
+                                .background(CARD_ELEVATED).grain(APP_GRAIN_ALPHA)
                                 .border(1.dp, BORDER, RoundedCornerShape(14.dp))
                                 .padding(horizontal = 14.dp, vertical = 14.dp),
                         ) {
@@ -276,7 +276,7 @@ private fun ProofButton(
         filled -> GREEN.copy(alpha = 0.25f)
         else -> CARD_ELEVATED
     }
-    var m = modifier.fillMaxWidth().clip(CircleShape).background(bg)
+    var m = modifier.fillMaxWidth().clip(CircleShape).background(bg).grain(APP_GRAIN_ALPHA)
     if (!filled) m = m.border(1.dp, Color(0x24FFFFFF), CircleShape)
     Box(
         m.clickable(enabled = enabled, onClick = onClick).padding(vertical = 13.dp),

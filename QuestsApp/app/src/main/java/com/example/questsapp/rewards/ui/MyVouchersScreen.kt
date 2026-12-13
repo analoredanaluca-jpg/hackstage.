@@ -1,5 +1,7 @@
 package com.example.questsapp.rewards.ui
 
+import com.example.questsapp.ui.grain
+import com.example.questsapp.ui.APP_GRAIN_ALPHA
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -164,7 +166,7 @@ private fun TabButton(text: String, selected: Boolean, modifier: Modifier, onCli
     Box(
         modifier
             .clip(CircleShape)
-            .background(if (selected) GREEN else CARD)
+            .background(if (selected) GREEN else CARD).grain(APP_GRAIN_ALPHA)
             .border(1.dp, if (selected) GREEN else BORDER, CircleShape)
             .clickable(onClick = onClick)
             .padding(vertical = 12.dp),
@@ -198,7 +200,7 @@ private fun VoucherCard(c: ClaimedRewardEntity, now: Long, onUse: () -> Unit) {
             Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(12.dp))
-                .background(CARD_ELEVATED)
+                .background(CARD_ELEVATED).grain(APP_GRAIN_ALPHA)
                 .padding(vertical = 12.dp),
             contentAlignment = Alignment.Center,
         ) {
@@ -353,7 +355,7 @@ private fun RedeemDialog(
                 modifier = Modifier
                     .width(180.dp)
                     .clip(RoundedCornerShape(14.dp))
-                    .background(CARD_ELEVATED)
+                    .background(CARD_ELEVATED).grain(APP_GRAIN_ALPHA)
                     .border(1.dp, BORDER, RoundedCornerShape(14.dp))
                     .padding(vertical = 12.dp),
             )

@@ -1,5 +1,7 @@
 package com.example.questsapp.bagcheck
 
+import com.example.questsapp.ui.grain
+import com.example.questsapp.ui.APP_GRAIN_ALPHA
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
@@ -138,7 +140,7 @@ fun BagCheckScreen(apiKey: String, modifier: Modifier = Modifier, onResult: (Bag
                 Modifier
                     .fillMaxWidth()
                     .clip(CircleShape)
-                    .background(if (loading) GREEN.copy(alpha = 0.5f) else GREEN)
+                    .background(if (loading) GREEN.copy(alpha = 0.5f) else GREEN).grain(APP_GRAIN_ALPHA)
                     .clickable(enabled = !loading) { verify() }
                     .padding(vertical = 14.dp),
                 contentAlignment = Alignment.Center,
@@ -198,7 +200,7 @@ private fun OutlinePill(text: String, enabled: Boolean, modifier: Modifier = Mod
     Box(
         modifier
             .clip(CircleShape)
-            .background(CARD_ELEVATED)
+            .background(CARD_ELEVATED).grain(APP_GRAIN_ALPHA)
             .border(1.dp, Color(0x24FFFFFF), CircleShape)
             .clickable(enabled = enabled, onClick = onClick)
             .padding(vertical = 12.dp),
