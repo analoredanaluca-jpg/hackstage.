@@ -46,6 +46,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.ui.graphics.vector.ImageVector
+import com.example.scannermemelc.GateAppVersion
 import com.example.scannermemelc.ScannerControls
 import com.example.scannermemelc.ScannerDialog
 import com.example.scannermemelc.SettingsButton
@@ -97,7 +98,8 @@ fun CheckInScreen(
         ScannerControls(
             mode = ScannerDialog.Settings, server = uiState.apiBaseUrl,
             cachePaused = false, clearing = false, clearFailed = false, onCacheAction = {},
-            onDismiss = { settings = false }, onSave = onApiBaseUrlChange, onQuery = {}, showCache = false
+            onDismiss = { settings = false }, onSave = onApiBaseUrlChange, onQuery = {}, showCache = false,
+            initialVersion = uiState.serverVersion
         )
     }
     if (home && !settings) {
@@ -115,16 +117,32 @@ fun CheckInScreen(
                 Text("Gate check-in", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
                 if (home) {
                     val connected = uiState.apiHealthy
+                    val version = uiState.serverVersion
+                    val httpsNote = if (connected == true && !uiState.apiBaseUrl.startsWith("https://")) {
+                        " · Photos require HTTPS"
+                    } else {
+                        ""
+                    }
                     Text(when (connected) {
-                        true -> if (uiState.apiBaseUrl.startsWith("https://")) "●  Online" else "●  Online · Photos require HTTPS"
+                        true -> when {
+                            version == null -> "●  Online$httpsNote"
+                            version.isCompatible -> "●  Online · ${version.summary}$httpsNote"
+                            else -> "●  Online · ${version.summary}"
+                        }
                         false -> "●  Offline · Check settings"
                         null -> "Connecting…"
                     }, style = MaterialTheme.typography.labelMedium,
-                        color = when (connected) {
-                            true -> ScanGreen
-                            false -> MaterialTheme.colorScheme.error
-                            null -> MaterialTheme.colorScheme.onSurfaceVariant
+                        color = when {
+                            connected == true && version?.isCompatible == false -> MaterialTheme.colorScheme.error
+                            connected == true -> ScanGreen
+                            connected == false -> MaterialTheme.colorScheme.error
+                            else -> MaterialTheme.colorScheme.onSurfaceVariant
                         })
+                    Text(
+                        "Gate v${GateAppVersion.appVersion} · Requires server >= v${GateAppVersion.requiredServerVersion}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
             if (home) SettingsButton(Modifier) { settings = true }
@@ -132,6 +150,34 @@ fun CheckInScreen(
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, null, Modifier.size(18.dp))
                 Spacer(Modifier.size(6.dp))
                 Text("Back")
+            }
+        }
+        if (home && uiState.apiHealthy == true && uiState.serverVersion?.isCompatible == false) {
+            val mismatch = uiState.serverVersion
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(Icons.Default.Warning, null, tint = MaterialTheme.colorScheme.onErrorContainer)
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            "Server / Gate version mismatch",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onErrorContainer
+                        )
+                        Text(
+                            mismatch.detail,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer
+                        )
+                    }
+                }
             }
         }
         if (!hasLocalNetworkPermission) {

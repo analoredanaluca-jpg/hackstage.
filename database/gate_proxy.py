@@ -1,6 +1,7 @@
 """HTTPS front door for the Android gate. Use the same SQLite file as api.py."""
 import argparse
 import ipaddress
+import json
 import os
 from pathlib import Path
 import re
@@ -9,6 +10,8 @@ import subprocess
 import httpx
 import uvicorn
 from fastapi import FastAPI, HTTPException, Request, Response
+
+from version import GATEWAY_VERSION
 
 LOCAL = Path(__file__).resolve().parent / ".proxy"
 UPSTREAM = "http://127.0.0.1:8000"
@@ -66,7 +69,7 @@ def gateway(network):
         path = "/" + path
         method = request.method
         photo = method in ("GET", "PUT") and PHOTO.fullmatch(path)
-        read = method == "GET" and (path in ("/health", "/api/tickets") or
+        read = method == "GET" and (path in ("/health", "/api/version", "/api/tickets") or
                                     re.fullmatch(r"/api/band/[a-zA-Z0-9]{1,64}", path))
         write = method == "POST" and path in ("/api/validate", "/api/scans", "/api/bind", "/api/tickets/register",
                                                "/api/tickets/portrait-status", "/api/band/repair",
@@ -97,8 +100,21 @@ def gateway(network):
                 result = await client.request(method, target + path, headers=headers, content=bytes(body))
         except httpx.HTTPError:
             raise HTTPException(502, "Gate backend unavailable")
-        return Response(result.content, result.status_code, media_type=result.headers.get("content-type"),
-                        headers={"Cache-Control": "no-store"})
+        content = result.content
+        media_type = result.headers.get("content-type")
+        if path == "/api/version" and result.status_code == 200:
+            try:
+                data = json.loads(content)
+            except ValueError:
+                raise HTTPException(502, "Invalid version payload from gate backend")
+            if not isinstance(data, dict):
+                raise HTTPException(502, "Invalid version payload from gate backend")
+            data["via_gateway"] = True
+            data["gateway_version"] = GATEWAY_VERSION
+            content = json.dumps(data).encode("utf-8")
+            media_type = "application/json"
+        return Response(content, result.status_code, media_type=media_type,
+                        headers={"Cache-Control": "no-store", "X-Gate-Proxy-Version": GATEWAY_VERSION})
 
     return gate
 

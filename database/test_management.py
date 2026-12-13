@@ -541,3 +541,20 @@ class ManagementTest(unittest.TestCase):
         self.assertEqual(self.client.get("/admin/sponsors", headers={"Origin": "https://example.net"}).status_code, 403)
         self.assertEqual(self.client.get("/admin/sponsors", headers={"X-Festival-Admin":""}).status_code, 403)
         self.assertEqual(self.client.get("/admin/sponsors", headers={"Host":"example.net"}).status_code, 403)
+
+    def test_version_handler(self):
+        health = self.client.get("/health")
+        self.assertEqual(health.status_code, 200)
+        self.assertEqual(health.json(), {"ok": True, "api_version": self.api.API_VERSION})
+
+        version = self.client.get("/api/version")
+        self.assertEqual(version.status_code, 200)
+        body = version.json()
+        self.assertTrue(body["ok"])
+        self.assertEqual(body["service"], "hackstage-api")
+        self.assertEqual(body["api_version"], self.api.API_VERSION)
+        self.assertEqual(body["raw_format"], 2)
+        self.assertFalse(body["via_gateway"])
+        self.assertIn("raw-v2", body["capabilities"])
+        self.assertIn("directional-scans", body["capabilities"])
+        self.assertIn("printed-portraits", body["capabilities"])

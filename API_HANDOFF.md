@@ -25,12 +25,12 @@ $uid = '04A1B2C3D4'
 Invoke-RestMethod "$base/api/band/$uid" -TimeoutSec 5 | Select-Object pass_id, tier, state, status
 ```
 
-The health check should return `{"ok":true}`. Open `http://127.0.0.1:8000/docs` for the live Swagger interface.
+The health check returns `{"ok":true,"api_version":"2.0.0"}`. `GET /api/version` returns `api_version`, `min_gate_version`, `raw_format`, `face_model`, `capabilities`, and `via_gateway` (plus `gateway_version` when served through `gate_proxy.py`). Gate displays its own version (`2.0.0`), the required server version (`>= 2.0.0`), and the detected server/gateway version in the header, sync dialog, and **Setări scanner**. Open `http://127.0.0.1:8000/docs` for the live Swagger interface.
 
 ## Change the server on the phone
 
 1. Open **Setări scanner** and edit **Adresă API**. A bare IP uses HTTP and port 8000. An explicit URL must include the port if it differs from the protocol default. Omit endpoint paths, credentials and query parameters.
-2. Tap **Testează conexiunea**. This sends `GET /health` to the edited address.
+2. Tap **Testează conexiunea**. This sends `GET /health` and `GET /api/version` to the edited address and checks server/gateway compatibility.
 3. Tap **Salvează** to persist the address. Testing alone does not save it. **Adresă implicită** restores the default in the editor.
 4. Open **Cod manual**, enter `PASS-0001` and tap **Verifică** to test without an NFC tag.
 

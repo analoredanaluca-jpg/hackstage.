@@ -42,6 +42,9 @@ class CheckInViewModel : ViewModel() {
         _uiState.update { current ->
             previous.copy(
                 apiBaseUrl = current.apiBaseUrl,
+                apiHealthy = current.apiHealthy,
+                apiHealthDetail = current.apiHealthDetail,
+                serverVersion = current.serverVersion,
                 cachedTickets = current.cachedTickets,
                 precheckedTickets = current.precheckedTickets,
                 isLoadingTickets = current.isLoadingTickets
@@ -50,7 +53,16 @@ class CheckInViewModel : ViewModel() {
     }
 
     fun updateApiBaseUrl(url: String) {
-        _uiState.update { it.copy(apiBaseUrl = url, apiHealthy = null, apiHealthDetail = null, cachedTickets = emptyList(), precheckedTickets = emptyList()) }
+        _uiState.update {
+            it.copy(
+                apiBaseUrl = url,
+                apiHealthy = null,
+                apiHealthDetail = null,
+                serverVersion = null,
+                cachedTickets = emptyList(),
+                precheckedTickets = emptyList()
+            )
+        }
     }
 
     fun checkApiHealth() {
@@ -59,7 +71,15 @@ class CheckInViewModel : ViewModel() {
         viewModelScope.launch {
             val result = GateApiClient.checkHealth(baseUrl)
             _uiState.update {
-                if (it.apiBaseUrl == baseUrl) it.copy(apiHealthy = result.ok, apiHealthDetail = result.detail) else it
+                if (it.apiBaseUrl == baseUrl) {
+                    it.copy(
+                        apiHealthy = result.ok,
+                        apiHealthDetail = result.detail,
+                        serverVersion = result.versionCheck
+                    )
+                } else {
+                    it
+                }
             }
         }
     }
@@ -73,6 +93,7 @@ class CheckInViewModel : ViewModel() {
                 apiBaseUrl = current.apiBaseUrl,
                 apiHealthy = current.apiHealthy,
                 apiHealthDetail = current.apiHealthDetail,
+                serverVersion = current.serverVersion,
                 cachedTickets = current.cachedTickets
             )
         }

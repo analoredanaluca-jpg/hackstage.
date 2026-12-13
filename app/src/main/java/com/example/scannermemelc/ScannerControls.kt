@@ -66,7 +66,8 @@ internal fun ScannerControls(
     onDismiss: () -> Unit,
     onSave: (String) -> Unit,
     onQuery: (String) -> Unit,
-    showCache: Boolean = true
+    showCache: Boolean = true,
+    initialVersion: ServerVersionCheck? = null
 ) {
     val settings = mode == ScannerDialog.Settings
     var confirmClear by remember { mutableStateOf(false) }
@@ -81,6 +82,9 @@ internal fun ScannerControls(
     val valid = if (settings) validServer(input) else input.length in 1..128
     val scope = rememberCoroutineScope()
     var health by remember(input) { mutableStateOf<Int?>(null) }
+    var versionCheck by remember(input, initialVersion) {
+        mutableStateOf(if (input == server) initialVersion else null)
+    }
     val colors = MaterialTheme.colorScheme
     val focus = remember { FocusRequester() }
     fun submit() {
@@ -143,8 +147,9 @@ internal fun ScannerControls(
                         onClick = {
                             health = R.string.loading
                             scope.launch {
-                                val ok = withContext(Dispatchers.IO) { FestivalApi(input).healthy() }
-                                health = if (ok) R.string.connected else R.string.offline
+                                val probe = withContext(Dispatchers.IO) { FestivalApi(input).probeVersion() }
+                                versionCheck = probe.version
+                                health = if (probe.healthy) R.string.connected else R.string.offline
                             }
                         }
                     ) {
@@ -155,6 +160,58 @@ internal fun ScannerControls(
                         Text(stringResource(it), modifier = Modifier.padding(top = 12.dp),
                             color = if (it == R.string.connected) ScanGreen else colors.error,
                             style = MaterialTheme.typography.bodyMedium)
+                    }
+                    Surface(
+                        modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+                        shape = RoundedCornerShape(14.dp),
+                        color = colors.background,
+                        border = BorderStroke(1.dp, colors.surfaceVariant)
+                    ) {
+                        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                "Gate app: v${GateAppVersion.appVersion} (build ${GateAppVersion.appCode})",
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.Medium
+                            )
+                            Text(
+                                "Server necesar: >= v${GateAppVersion.requiredServerVersion}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.onSurfaceVariant
+                            )
+                            val check = versionCheck
+                            if (check != null) {
+                                check.info?.let { info ->
+                                    val gatewayText = if (info.viaGateway && !info.gatewayVersion.isNullOrBlank()) {
+                                        " · Gateway v${info.gatewayVersion}"
+                                    } else {
+                                        " · Direct API"
+                                    }
+                                    Text(
+                                        "Server API: v${info.apiVersion}$gatewayText",
+                                        style = MaterialTheme.typography.bodySmall
+                                    )
+                                    info.minGateVersion?.let { minGate ->
+                                        Text(
+                                            "Gate minim server: >= v$minGate",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = colors.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                                Text(
+                                    check.detail,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.Medium,
+                                    color = if (check.isCompatible) ScanGreen else colors.error
+                                )
+                            } else {
+                                Text(
+                                    "Versiune server: netestată",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = colors.onSurfaceVariant
+                                )
+                            }
+                        }
                     }
                 }
                 if (settings && showCache) {

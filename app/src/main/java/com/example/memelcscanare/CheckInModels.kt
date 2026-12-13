@@ -109,6 +109,7 @@ data class CheckInUiState(
     val apiBaseUrl: String = com.example.scannermemelc.DEFAULT_SERVER,
     val apiHealthy: Boolean? = null,
     val apiHealthDetail: String? = null,
+    val serverVersion: com.example.scannermemelc.ServerVersionCheck? = null,
     val precheckedIdInput: String = "",
     val precheckedTickets: List<TicketInfo> = emptyList(),
     val cachedTickets: List<TicketInfo> = emptyList(),

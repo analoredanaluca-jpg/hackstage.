@@ -156,6 +156,30 @@ internal class FestivalApi(
         }
     }.getOrDefault(false)
 
+    data class ServerProbeResult(val healthy: Boolean, val version: ServerVersionCheck? = null)
+
+    fun probeVersion(client: OkHttpClient = route()): ServerProbeResult {
+        val healthJson: JSONObject = runCatching {
+            gateJson(server + "/health", timeoutMs = 2500, client = client).use { response ->
+                if (!response.isSuccessful) null
+                else response.body?.string()?.let { raw -> JSONObject(raw) }?.takeIf { json -> json.optBoolean("ok") }
+            }
+        }.getOrNull() ?: return ServerProbeResult(healthy = false)
+
+        val healthApiVersion = healthJson.optString("api_version").ifBlank { null }
+            ?: healthJson.optString("version").ifBlank { null }
+        val versionCheck = runCatching {
+            gateJson(server + "/api/version", timeoutMs = 2500, client = client).use {
+                parseServerVersionResponse(
+                    statusCode = it.code,
+                    body = it.body?.string(),
+                    healthApiVersion = healthApiVersion
+                )
+            }
+        }.getOrNull()
+        return ServerProbeResult(healthy = true, version = versionCheck)
+    }
+
     // Never wait for health or a full snapshot before the first attempt.
     suspend fun scan(
         input: Lookup,

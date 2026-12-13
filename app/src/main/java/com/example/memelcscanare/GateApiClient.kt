@@ -1,5 +1,7 @@
 package com.example.memelcscanare
 
+import com.example.scannermemelc.ServerVersionCheck
+import com.example.scannermemelc.parseServerVersionResponse
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -7,7 +9,8 @@ import org.json.JSONObject
 
 data class HealthCheckResult(
     val ok: Boolean,
-    val detail: String
+    val detail: String,
+    val versionCheck: ServerVersionCheck? = null
 )
 
 object GateApiClient {
@@ -27,10 +30,32 @@ object GateApiClient {
         val cleanUrl = normalizeBaseUrl(baseUrl)
         val urlString = "$cleanUrl/health"
         try {
-            gateJson(urlString, timeoutMs = 3500).use { response ->
-                val ok = response.isSuccessful && JSONObject(response.body!!.string()).optBoolean("ok")
-                HealthCheckResult(ok, if (ok) "Connected to $cleanUrl" else "Health check failed (HTTP ${response.code})")
+            var failureMessage: String? = null
+            val healthJson: JSONObject? = gateJson(urlString, timeoutMs = 3500).use { response ->
+                val raw = response.body?.string().orEmpty()
+                val json: JSONObject? = runCatching { JSONObject(raw) }.getOrNull()
+                if (response.isSuccessful && json?.optBoolean("ok") == true) {
+                    json
+                } else {
+                    failureMessage = "Health check failed (HTTP ${response.code})"
+                    null
+                }
             }
+            if (healthJson == null) {
+                return@withContext HealthCheckResult(false, failureMessage ?: "Health check failed")
+            }
+            val healthApiVersion = healthJson.optString("api_version").ifBlank { null }
+                ?: healthJson.optString("version").ifBlank { null }
+            val versionCheck = runCatching {
+                gateJson("$cleanUrl/api/version", timeoutMs = 2500).use { verResponse ->
+                    parseServerVersionResponse(
+                        statusCode = verResponse.code,
+                        body = verResponse.body?.string(),
+                        healthApiVersion = healthApiVersion
+                    )
+                }
+            }.getOrNull()
+            HealthCheckResult(true, "Connected to $cleanUrl", versionCheck)
         } catch (e: Exception) {
             HealthCheckResult(false, e.localizedMessage ?: "Connection failed")
         }

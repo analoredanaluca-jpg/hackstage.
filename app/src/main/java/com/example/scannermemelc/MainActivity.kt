@@ -117,6 +117,7 @@ class MainActivity : ComponentActivity() {
     private var syncJob: Job? = null
     private var syncFailed by mutableStateOf(false)
     private var online by mutableStateOf<Boolean?>(null)
+    private var serverVersion by mutableStateOf<ServerVersionCheck?>(null)
     private val refreshRequests = Channel<Unit>(Channel.CONFLATED)
     private val retryScan = Channel<Unit>(Channel.CONFLATED)
     private var cachedCount by mutableStateOf<Int?>(null)
@@ -203,6 +204,7 @@ class MainActivity : ComponentActivity() {
         cachedCount = null
         syncFailed = false
         online = null
+        serverVersion = null
         syncJob = lifecycleScope.launch {
             // Recover receipts from older builds or a process interrupted during scheduling.
             if (withContext(Dispatchers.IO) { source.pendingCount > 0 }) {
@@ -215,6 +217,9 @@ class MainActivity : ComponentActivity() {
                     pending = withContext(Dispatchers.IO) { source.pendingCount }
                     rejected = withContext(Dispatchers.IO) { source.rejectedCount }
                     val ok = withContext(Dispatchers.IO) { routes.probe(source) }
+                    if (ok && (serverVersion == null || online != true)) {
+                        serverVersion = withContext(Dispatchers.IO) { source.probeVersion(routes.client).version }
+                    }
                     if (ok && pending > 0 && replay?.isActive != true) {
                         replay = launch {
                             source.flushPending()
@@ -525,6 +530,7 @@ class MainActivity : ComponentActivity() {
                     pending = pending,
                     lastSync = lastSync.takeIf { cachedCount != null && it > 0 },
                     onRefresh = {
+                        serverVersion = null
                         val source = api
                         lifecycleScope.launch {
                             withContext(Dispatchers.IO) { source.retryRejected() }
@@ -544,6 +550,7 @@ class MainActivity : ComponentActivity() {
                         else -> stringResource(R.string.sync_ok, cachedCount ?: 0)
                     },
                     syncFailed = syncFailed && (online != false || cachedCount == null),
+                    serverVersion = serverVersion,
                     cachePaused = cachePaused,
                     clearing = clearing,
                     clearFailed = clearFailed,
@@ -578,6 +585,7 @@ fun TicketScreen(
     lastSync: Long? = null,
     onRefresh: () -> Unit = {},
     syncFailed: Boolean = false,
+    serverVersion: ServerVersionCheck? = null,
     cachePaused: Boolean = false,
     clearing: Boolean = false,
     clearFailed: Boolean = false,
@@ -600,7 +608,8 @@ fun TicketScreen(
     dialog?.let { mode ->
         ScannerControls(mode, server, cachePaused, clearing, clearFailed, onCacheAction,
             onDismiss = { dialog = null },
-            onSave = { server = it; onSave(it) }, onQuery = onQuery)
+            onSave = { server = it; onSave(it) }, onQuery = onQuery,
+            initialVersion = serverVersion)
     }
     val colors = MaterialTheme.colorScheme
     var syncOpen by remember { mutableStateOf(false) }
@@ -609,10 +618,21 @@ fun TicketScreen(
             onDismissRequest = { syncOpen = false },
             title = { Text("Sincronizare") },
             text = {
-                Column {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(syncLabel)
                     lastSync?.let { Text(java.text.DateFormat.getDateTimeInstance().format(java.util.Date(it))) }
                     Text("În așteptare: $pending · Respinse: $rejected")
+                    androidx.compose.material3.HorizontalDivider(Modifier.padding(vertical = 4.dp))
+                    Text("Gate v${GateAppVersion.appVersion} · Server necesar >= v${GateAppVersion.requiredServerVersion}")
+                    val check = serverVersion
+                    Text(
+                        check?.detail ?: "Versiune server: indisponibilă",
+                        color = when {
+                            check == null -> colors.onSurfaceVariant
+                            check.isCompatible -> ScanGreen
+                            else -> colors.error
+                        }
+                    )
                 }
             },
             confirmButton = {
@@ -640,8 +660,9 @@ fun TicketScreen(
                     androidx.compose.material3.TextButton(
                         onClick = { syncOpen = true }, modifier = Modifier.weight(1f)
                     ) {
+                        val mismatch = serverVersion?.isCompatible == false
                         Text((if (pending + rejected > 0) "↑ $pending · ! $rejected   " else "") + syncLabel,
-                            color = if (syncFailed || rejected > 0) colors.error else colors.primary,
+                            color = if (syncFailed || rejected > 0 || mismatch) colors.error else colors.primary,
                             maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                     }
                     SettingsButton(Modifier) { onPauseScanner(); dialog = ScannerDialog.Settings }
@@ -656,6 +677,19 @@ fun TicketScreen(
                             Text(stringResource(R.string.scan_ticket), style = MaterialTheme.typography.titleLarge)
                         }
                         Text(stringResource(status.description), color = status.tint)
+                        if (!short) {
+                            val check = serverVersion
+                            Text(
+                                text = if (check != null) {
+                                    "Gate v${GateAppVersion.appVersion} · ${check.summary}"
+                                } else {
+                                    "Gate v${GateAppVersion.appVersion} · Server >= v${GateAppVersion.requiredServerVersion}"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (check?.isCompatible == false) colors.error else colors.onSurfaceVariant,
+                                modifier = Modifier.padding(top = 6.dp)
+                            )
+                        }
                     }
                 } else {
                     Row(

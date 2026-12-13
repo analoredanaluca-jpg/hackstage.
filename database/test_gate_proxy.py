@@ -11,8 +11,11 @@ from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 from PIL import Image
+import httpx
 
+import gate_proxy
 from gate_proxy import gateway
+from version import API_VERSION, GATEWAY_VERSION
 
 
 class ProxyTest(unittest.TestCase):
@@ -27,6 +30,7 @@ class ProxyTest(unittest.TestCase):
             import init_central_db as db
             self.assertEqual(db.DB_PATH, os.environ["FESTIVAL_DB"])
             db.init_and_seed()
+            from api import app as api_app
             gate = gateway(ipaddress.ip_network("192.168.1.0/24"))
             path = "/api/tickets/PASS-0001/photo"
             with TestClient(gate, base_url="https://gate", client=("192.168.1.3", 5500)) as client:
@@ -42,8 +46,26 @@ class ProxyTest(unittest.TestCase):
                 self.assertEqual(response.headers["cache-control"], "no-store")
                 self.assertEqual(Image.open(BytesIO(response.content)).size, (205, 256))
                 self.assertEqual(client.delete(path).status_code, 405)
+
+                real_async_client = httpx.AsyncClient
+                with patch.object(
+                    gate_proxy.httpx,
+                    "AsyncClient",
+                    side_effect=lambda **kw: real_async_client(
+                        transport=httpx.ASGITransport(app=api_app),
+                        trust_env=False,
+                    ),
+                ):
+                    ver = client.get("/api/version")
+                self.assertEqual(ver.status_code, 200)
+                self.assertEqual(ver.headers["x-gate-proxy-version"], GATEWAY_VERSION)
+                payload = ver.json()
+                self.assertEqual(payload["api_version"], API_VERSION)
+                self.assertEqual(payload["gateway_version"], GATEWAY_VERSION)
+                self.assertTrue(payload["via_gateway"])
             with TestClient(gate, base_url="https://gate", client=("192.168.9.3", 5500)) as outside:
                 self.assertEqual(outside.get(path).status_code, 403)
+                self.assertEqual(outside.get("/api/version").status_code, 403)
 
 
 if __name__ == "__main__":

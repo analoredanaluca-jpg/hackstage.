@@ -17,6 +17,7 @@ from admin import router
 from admission import bind_band, check_identifier, create_ticket, record_event
 from init_central_db import (EVENT_ZONE, calc_age_band, festival_day, get_connection, mark_sponsor,
                              migrate, transaction)
+from version import API_VERSION, server_version_payload
 
 app = FastAPI(title="Festival Central DB API")
 app.add_middleware(
@@ -93,7 +94,12 @@ class QuestCompleteRequest(BaseModel):
 
 @app.get("/health")
 def health():
-    return {"ok": True}
+    return {"ok": True, "api_version": API_VERSION}
+
+
+@app.get("/api/version")
+def version_info():
+    return server_version_payload(face_model=face.MODEL)
 
 
 # Restarting the API invalidates old cursors, including after a database restore.
