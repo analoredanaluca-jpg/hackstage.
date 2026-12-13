@@ -101,6 +101,10 @@ interface XpLedgerDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insert(item: XpLedgerEntity): Long
 
+    /** Golește tot soldul de puncte (pentru demo: fiecare pornire începe de la 0). */
+    @Query("DELETE FROM xp_ledger")
+    suspend fun clearAll()
+
     @Query("DELETE FROM xp_ledger WHERE sourceKey = :sourceKey")
     suspend fun deleteBySource(sourceKey: String): Int
 

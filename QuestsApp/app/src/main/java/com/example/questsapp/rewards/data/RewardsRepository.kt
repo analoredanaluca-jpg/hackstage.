@@ -76,6 +76,7 @@ class OfflineFirstRewardsRepository(
 
     init {
         appScope.launch {
+            if (RewardsConfig.RESET_POINTS_ON_LAUNCH) xpDao.clearAll()
             seedCatalog()
             syncPending()
         }

@@ -55,6 +55,12 @@ object RewardsConfig {
      */
     const val DEMO_STAFF_PIN = "2027"
 
+    /**
+     * true = la fiecare pornire a aplicației soldul de puncte începe de la 0 (pentru demo).
+     * Voucherele și biletele de tombolă deja luate rămân. Pune false la festival.
+     */
+    const val RESET_POINTS_ON_LAUNCH = true
+
     /** true = ignoră fereastra orară a drop-urilor (pentru test). Pune false la festival. */
     const val IGNORE_DROP_WINDOWS = true
 
