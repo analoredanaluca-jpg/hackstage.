@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -34,7 +35,6 @@ import com.example.questsapp.data.QuestsViewModel
 import com.example.questsapp.ui.BG
 import com.example.questsapp.ui.HomeScreen
 import com.example.questsapp.ui.QuestsScreen
-import com.example.questsapp.data.BAG_CHECK_QUEST_ID
 import androidx.navigation.NavType
 import androidx.navigation.navArgument
 import com.example.questsapp.ui.ProofScreen
@@ -55,7 +55,9 @@ fun AppNav() {
     val nav = rememberNavController()
     val vm: QuestsViewModel = koinViewModel()
 
-    Box(Modifier.fillMaxSize().background(BG).grain(APP_GRAIN_ALPHA).systemBarsPadding()) {
+    // imePadding: cu edge-to-edge, adjustResize nu mai micșorează singur ecranul; așa conținutul se oprește
+    // deasupra tastaturii și câmpurile de text rămân vizibile (Social Link, coduri quest, PIN).
+    Box(Modifier.fillMaxSize().background(BG).grain(APP_GRAIN_ALPHA).systemBarsPadding().imePadding()) {
         NavHost(navController = nav, startDestination = "home") {
             composable("home") {
                 HomeScreen(
@@ -110,9 +112,7 @@ fun AppNav() {
                     BagCheckScreen(
                         apiKey = BuildConfig.GEMINI_API_KEY,
                         modifier = Modifier.weight(1f).fillMaxWidth(),
-                        onResult = { r ->
-                            if (r.overallStatus != "retake_needed") vm.markDone(BAG_CHECK_QUEST_ID)
-                        },
+                        onResult = { r -> vm.onBagChecked(r) },
                     )
                 }
             }

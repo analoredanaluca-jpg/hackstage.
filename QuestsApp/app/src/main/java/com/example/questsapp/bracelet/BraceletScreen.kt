@@ -24,6 +24,11 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.platform.LocalDensity
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -459,7 +464,7 @@ private fun CustomizeForm(
                 }
             }
             Spacer(Modifier.height(12.dp))
-            Field("Username or link", social, "@yourname or https://…", keyboard = KeyboardType.Uri, last = true) { social = it }
+            Field("Username or link", social, "@yourname or https://…", keyboard = KeyboardType.Uri, last = true, maxLength = 300) { social = it }
         } else {
             ActionButton("UNLOCK · $SOCIAL_UNLOCK_PRICE", enabled = true, color = PINK, onClick = { showUnlock = true })
         }
@@ -515,12 +520,27 @@ private fun Field(
     keyboard: KeyboardType = KeyboardType.Text,
     capitalize: KeyboardCapitalization = KeyboardCapitalization.Sentences,
     last: Boolean = false,
+    maxLength: Int = 80,
     onChange: (String) -> Unit,
 ) {
+    // Câmpul activ rămâne mereu vizibil deasupra tastaturii: când primește focus și cât timp tastatura
+    // se deschide/își schimbă înălțimea, derulăm ecranul până la el.
+    val bringIntoView = remember { BringIntoViewRequester() }
+    var focused by remember { mutableStateOf(false) }
+    val imeBottom = WindowInsets.ime.getBottom(LocalDensity.current)
+    LaunchedEffect(focused, imeBottom) {
+        if (focused) {
+            delay(50)
+            bringIntoView.bringIntoView()
+        }
+    }
+
     Text(label.uppercase(), color = MUTED, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.2.sp)
     Spacer(Modifier.height(6.dp))
     Box(
         Modifier
+            .bringIntoViewRequester(bringIntoView)
+            .onFocusChanged { focused = it.hasFocus }
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
             .background(CARD).grain(APP_GRAIN_ALPHA)
@@ -530,7 +550,7 @@ private fun Field(
         if (value.isEmpty()) Text(placeholder, color = Color(0xFF5C626D), fontSize = 14.sp)
         BasicTextField(
             value = value,
-            onValueChange = { onChange(it.take(80)) },
+            onValueChange = { onChange(it.take(maxLength)) },
             singleLine = true,
             keyboardOptions = KeyboardOptions(keyboardType = keyboard, capitalization = capitalize),
             textStyle = TextStyle(color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold),

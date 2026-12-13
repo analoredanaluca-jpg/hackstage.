@@ -39,6 +39,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
+import com.example.questsapp.data.QuestPointsConfig
 
 private val AMBER = Color(0xFFFFB020)
 private val RED = Color(0xFFFF4D4D)
@@ -190,7 +191,109 @@ fun BagCheckScreen(apiKey: String, modifier: Modifier = Modifier, onResult: (Bag
                         Spacer(Modifier.height(10.dp))
                     }
                 }
+                // Punctele: doar când tot e rezolvat (aceeași regulă ca în ViewModel).
+                Spacer(Modifier.height(6.dp))
+                Box(Modifier.fillMaxWidth().height(1.dp).background(BORDER))
+                Spacer(Modifier.height(14.dp))
+                if (r.isFullyCleared) {
+                    Text(
+                        "QUEST COMPLETE · +${QuestPointsConfig.BAG_CHECK} POINTS",
+                        color = GREEN, fontSize = 12.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.2.sp,
+                    )
+                } else {
+                    val flagged = r.items.count { it.status != "allowed" }
+                    Text("NO POINTS YET", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.2.sp)
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        when {
+                            r.overallStatus == "retake_needed" || r.items.isEmpty() ->
+                                "Retake the photo so every item is clearly visible, then check again."
+                            else -> "Leave out or sort the $flagged flagged item${if (flagged == 1) "" else "s"}, then check again. " +
+                                "Points are awarded only when every item is allowed."
+                        },
+                        color = MUTED, fontSize = 13.sp, lineHeight = 19.sp,
+                    )
+                }
             }
+        }
+
+        // Regulamentul: sub cardul cu poza (și sub rezultat, când există).
+        Spacer(Modifier.height(16.dp))
+        GateRulesCard()
+    }
+}
+
+// ---------- Regulament acces ----------
+
+private data class RuleGroup(val title: String, val color: Color, val lines: List<String>)
+
+private val GATE_RULES = listOf(
+    RuleGroup(
+        "ALLOWED", GREEN, listOf(
+            "Small bags, fanny packs or mini-backpacks no larger than 29 × 21 × 12 cm (about A4).",
+            "Phone, charging cable and a standard pocket power bank.",
+            "Wallet, cash, bank cards, keys and an official ID or passport.",
+            "Sunglasses, hats, bandanas, tissues, wet wipes and a folded raincoat or poncho.",
+            "Compact (non-professional) photo or video cameras.",
+        )
+    ),
+    RuleGroup(
+        "SUBJECT TO CHECK", AMBER, listOf(
+            "Medication and medical devices (insulin, inhalers, EpiPens, drops): only the daily dose, together with the original prescription or a medical letter.",
+            "Lighters, vapes, cigarettes and power banks may be inspected and are admitted at security's discretion.",
+        )
+    ),
+    RuleGroup(
+        "NOT ALLOWED", RED, listOf(
+            "Bags larger than 29 × 21 × 12 cm.",
+            "Cosmetics and make-up, glass of any kind, aerosols and sprays (including pepper spray).",
+            "Outside food and drink, bottles, cans, flasks and alcohol.",
+            "Knives, scissors, multi-tools, chains, fireworks, lasers and any item that could be used as a projectile.",
+            "Umbrellas, chairs, hammocks and flags on poles.",
+            "Drones, speakers, megaphones, musical instruments, bikes, scooters and skateboards.",
+            "Drugs, psychoactive substances and loose or unlabelled pills.",
+        )
+    ),
+)
+
+/** Regulamentul de acces, pliabil: titlul + condițiile verificării; se deschide pentru lista completă. */
+@Composable
+private fun GateRulesCard() {
+    var open by remember { mutableStateOf(false) }
+    AppCard(contentPadding = PaddingValues(20.dp), onClick = { open = !open }) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("ENTRY RULES", color = MUTED, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.4.sp)
+                Spacer(Modifier.height(4.dp))
+                Text("What you can bring", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+            }
+            Text(if (open) "HIDE" else "VIEW", color = GREEN, fontSize = 12.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.sp)
+        }
+        Spacer(Modifier.height(10.dp))
+        Text(
+            "Every bag is checked by security at the entrance. This pre-check is for guidance only; the final decision is always made at the gate.",
+            color = MUTED, fontSize = 13.sp, lineHeight = 19.sp,
+        )
+        if (open) {
+            GATE_RULES.forEach { g ->
+                Spacer(Modifier.height(16.dp))
+                Text(g.title, color = g.color, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.4.sp)
+                Spacer(Modifier.height(6.dp))
+                g.lines.forEach { line ->
+                    Row(Modifier.padding(vertical = 3.dp)) {
+                        Box(Modifier.padding(top = 7.dp).size(5.dp).clip(CircleShape).background(g.color))
+                        Spacer(Modifier.width(10.dp))
+                        Text(line, color = Color(0xFFC7CCD6), fontSize = 13.sp, lineHeight = 19.sp)
+                    }
+                }
+            }
+            Spacer(Modifier.height(16.dp))
+            Text("AT THE GATE", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.4.sp)
+            Spacer(Modifier.height(6.dp))
+            Text(
+                "Open your bag before you reach security and keep your ticket wristband visible. Prohibited items are confiscated and are not returned. Refusing the check means entry is refused.",
+                color = Color(0xFFC7CCD6), fontSize = 13.sp, lineHeight = 19.sp,
+            )
         }
     }
 }

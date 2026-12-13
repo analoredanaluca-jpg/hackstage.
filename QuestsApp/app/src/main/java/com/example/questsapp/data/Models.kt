@@ -52,8 +52,8 @@ val initialQuests = listOf(
     ),
     Quest(
         id = 2, title = "Brand Safari & Activations",
-        description = "Visit a partner brand's tent, complete their challenge and enter the PIN you get from the promoter.",
-        location = "Brand tents", start = "00:00", end = "23:59",
+        description = "Partner brands have their own stands (tents) around the festival. Go to one, take part in the mini-challenge they're running (a game, a photo, a tasting) and, once you've finished, the promoter at the stand gives you a 4-digit PIN or shows you a QR code. Enter it here to get your points. You can do this at every brand, once per brand per day.",
+        location = "Partner brand stands", start = "00:00", end = "23:59",
         points = QuestPointsConfig.BRAND_SAFARI, route = "proof/2",
         frequencyLabel = "200 points / brand · 1 / brand / day",
         codeSteps = listOf("QR at the stand or 4-digit PIN from the promoter"),
@@ -67,12 +67,12 @@ val initialQuests = listOf(
         codeSteps = listOf("Main Gate QR / code", "Second Gate QR / code"),
     ),
     Quest(
-        id = 4, title = "Scavenger Hunt: 3 of a Kind",
-        description = "Take a photo showing at least 3 objects or things of the same kind.",
+        id = 4, title = "Scavenger Hunt: Palm Trees",
+        description = "Find 3 different palm trees around the festival and take a photo of each one. Every photo has to be new and different; the same photo can't be added twice.",
         location = "Anywhere at the festival", start = "00:00", end = "23:59",
         points = QuestPointsConfig.SCAVENGER_HUNT, route = "proof/4",
         frequencyLabel = "1 / day",
-        photosNeeded = 1, photoHint = "Photo of 3 things of the same kind",
+        photosNeeded = 3, photoHint = "Palm trees",
     ),
     Quest(
         id = 5, title = "Mark Your Territory (Sticker Challenge)",

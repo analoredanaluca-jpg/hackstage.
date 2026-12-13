@@ -172,13 +172,24 @@ object ContentSanitizer {
     private val usernamePattern = Regex("[A-Za-z0-9._]{1,30}")
 
     fun sanitizeSocialLink(input: String, platform: SocialPlatform? = null): SanitizationResult {
-        val normalized = Normalizer.normalize(input.trim(), Normalizer.Form.NFKC).filterNot(Char::isISOControl)
+        var normalized = Normalizer.normalize(input.trim(), Normalizer.Form.NFKC).filterNot(Char::isISOControl)
 
         if (normalized.isBlank()) return SanitizationResult.Rejected("Enter a link or a username.")
         if (normalized.any(Char::isWhitespace)) return SanitizationResult.Rejected("The link can't contain spaces.")
+
+        val isUrl = normalized.startsWith("https://", ignoreCase = true) || normalized.startsWith("http://", ignoreCase = true) ||
+            SocialPlatform.entries.any { p -> listOf("", "www.", "m.").any { normalized.startsWith(it + p.domain + "/", ignoreCase = true) } }
+        if (isUrl) {
+            // Linkurile copiate din aplicații vin cu parametri de urmărire (?igsh=…, ?avpt=…, ?utm_…) și uneori fără https.
+            // Îi scoatem: nu identifică profilul, iar pe brățară lăsăm doar adresa curată.
+            normalized = normalized.substringBefore('#').substringBefore('?')
+            if (normalized.startsWith("http://", ignoreCase = true)) normalized = "https://" + normalized.substring(7)
+            if (!normalized.startsWith("https://", ignoreCase = true)) normalized = "https://$normalized"
+            normalized = normalized.trimEnd('/')
+        }
         if (containsDisallowedWord(normalized)) return SanitizationResult.Rejected("The link or username contains a word that isn't allowed.")
 
-        val candidate = if (normalized.startsWith("https://", ignoreCase = true) || normalized.startsWith("http://", ignoreCase = true)) {
+        val candidate = if (isUrl) {
             normalized
         } else {
             val selected = platform ?: return SanitizationResult.Rejected("Pick a platform for the username.")
@@ -193,19 +204,25 @@ object ContentSanitizer {
             return SanitizationResult.Rejected("That link isn't valid.")
         }
         val host = uri.host?.lowercase(Locale.ROOT) ?: return SanitizationResult.Rejected("The link needs a valid domain.")
-        val allowedHosts = SocialPlatform.entries.flatMap { listOf(it.domain, "www.${it.domain}") }
+        val platformOfHost = SocialPlatform.entries.firstOrNull { p -> host == p.domain || host == "www.${p.domain}" || host == "m.${p.domain}" }
+        val path = uri.rawPath.orEmpty()
 
         if (!uri.scheme.equals("https", ignoreCase = true) ||
             uri.rawUserInfo != null ||
             (uri.port != -1 && uri.port != 443) ||
-            host !in allowedHosts ||
-            uri.rawQuery != null ||
-            uri.rawFragment != null ||
-            uri.rawPath.orEmpty().contains("%")
+            platformOfHost == null ||
+            path.contains("%")
         ) {
-            return SanitizationResult.Rejected("Only HTTPS Instagram, TikTok or Linktree links are allowed, without parameters.")
+            return SanitizationResult.Rejected("Only Instagram, TikTok or Linktree links are allowed.")
         }
-        return SanitizationResult.Accepted(uri.toASCIIString())
+        val segments = path.split('/').filter(String::isNotEmpty)
+        if (segments.isEmpty()) return SanitizationResult.Rejected("The link must point to your profile, e.g. instagram.com/yourname.")
+        if (segments.any { !Regex("[A-Za-z0-9._@-]{1,64}").matches(it) }) {
+            return SanitizationResult.Rejected("The link contains characters that aren't allowed.")
+        }
+        // Formă unică, sigură la deschidere: https://www.instagram.com/handle (fără slash final sau parametri).
+        val canonicalHost = if (platformOfHost == SocialPlatform.LINKTREE) platformOfHost.domain else "www.${platformOfHost.domain}"
+        return SanitizationResult.Accepted("https://$canonicalHost/${segments.joinToString("/")}")
     }
 
     private fun containsDisallowedWord(value: String): Boolean =

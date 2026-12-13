@@ -149,7 +149,20 @@ fun ProofScreen(vm: QuestsViewModel, questId: Int, onBack: () -> Unit) {
                     Spacer(Modifier.height(10.dp))
                     q.codeSteps.forEachIndexed { i, label -> ChecklistRow(label, done = i in verified) }
                     if (q.photosNeeded > 0) {
-                        ChecklistRow("Photos: ${photos.size}/${q.photosNeeded} — ${q.photoHint}", done = photosDone)
+                        ChecklistRow("${q.photoHint}: ${photos.size}/${q.photosNeeded}", done = photosDone)
+                        if (q.photosNeeded > 1) {
+                            Spacer(Modifier.height(8.dp))
+                            ProgressSegments(photos.size, q.photosNeeded)
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                when (val left = q.photosNeeded - photos.size) {
+                                    0 -> "All photos added. Tap FINISH to get your points."
+                                    1 -> "1 more photo to go."
+                                    else -> "$left more photos to go."
+                                },
+                                color = if (photosDone) GREEN else MUTED, fontSize = 12.sp,
+                            )
+                        }
                     }
                 }
 
@@ -222,7 +235,7 @@ fun ProofScreen(vm: QuestsViewModel, questId: Int, onBack: () -> Unit) {
                                         contentDescription = null,
                                         contentScale = ContentScale.Crop,
                                         modifier = Modifier
-                                            .size(96.dp)
+                                            .size(84.dp)
                                             .clip(RoundedCornerShape(12.dp))
                                             .border(1.dp, BORDER, RoundedCornerShape(12.dp)),
                                     )
@@ -248,6 +261,22 @@ fun ProofScreen(vm: QuestsViewModel, questId: Int, onBack: () -> Unit) {
                     if (!ok) message = "One of these photos was already used for another quest."
                 }
             }
+        }
+    }
+}
+
+/** Bară de progres pe segmente (ex. 2 din 3 poze): un segment verde pentru fiecare poză adăugată. */
+@Composable
+private fun ProgressSegments(done: Int, total: Int) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        repeat(total) { i ->
+            Box(
+                Modifier
+                    .weight(1f)
+                    .height(6.dp)
+                    .clip(CircleShape)
+                    .background(if (i < done) GREEN else Color(0x1FFFFFFF))
+            )
         }
     }
 }

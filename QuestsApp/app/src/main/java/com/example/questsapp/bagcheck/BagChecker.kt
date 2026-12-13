@@ -30,6 +30,13 @@ data class BagResult(
     val messageRo: String,
 )
 
+/**
+ * Quest-ul "What's in My Bag?" e complet doar când totul e rezolvat: poza e bună, s-a detectat cel puțin un obiect
+ * și TOATE obiectele sunt permise (niciunul interzis sau de verificat manual). Altfel nu se dau puncte deloc.
+ */
+val BagResult.isFullyCleared: Boolean
+    get() = overallStatus == "approved" && items.isNotEmpty() && items.all { it.status == "allowed" }
+
 object BagChecker {
 
     // Dacă primești eroare "model not found", schimbă numele cu unul valabil din contul tău Google AI Studio.

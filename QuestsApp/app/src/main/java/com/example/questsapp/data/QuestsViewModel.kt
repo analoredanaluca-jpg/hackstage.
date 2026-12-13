@@ -2,6 +2,8 @@ package com.example.questsapp.data
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.questsapp.bagcheck.BagResult
+import com.example.questsapp.bagcheck.isFullyCleared
 import com.example.questsapp.rewards.data.RewardsRepository
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -48,6 +50,17 @@ class QuestsViewModel(private val rewards: RewardsRepository) : ViewModel() {
         }
         // Cheia unică din registru împiedică dublarea XP-ului (ex. după restart în aceeași zi).
         viewModelScope.launch { rewards.creditXp(xpKey(q), q.points, "Quest: ${q.title}") }
+    }
+
+    /**
+     * Rezultatul de la Bag Check. Punctele se dau DOAR când toate obiectele sunt rezolvate (toate permise);
+     * un rezultat parțial (obiecte interzise, de verificat la poartă sau poză de refăcut) nu dă nimic.
+     * Întoarce true dacă quest-ul a fost finalizat acum sau era deja finalizat azi.
+     */
+    fun onBagChecked(result: BagResult): Boolean {
+        if (!result.isFullyCleared) return false
+        markDone(BAG_CHECK_QUEST_ID)
+        return true
     }
 
     /** Returnează false dacă vreuna dintre poze a mai fost folosită. */
