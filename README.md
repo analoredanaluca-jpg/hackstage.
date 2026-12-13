@@ -1,21 +1,24 @@
-# Hackstage
+# Gate and Quests
 
-Hackstage is a festival demo that connects ticketing, gate check-in and attendee activities through an NFC wristband. Staff issue a band in **Gate**, record entries and exits, and stamp booth visits. Guests scan the same band in **QuestsApp** to collect quest credit or update their public profile. The **dashboard** manages tickets and admission records.
+Two Android apps share one NFC wristband. **Gate** is for festival staff. **Quests** is for attendees.
+
+| App | What you can do | Get started |
+| --- | --- | --- |
+| [Gate](app/) | Check in guests, issue wristbands, record entry and exit, and stamp booth visits. | [Start the API](#1-start-the-dashboard-and-api) and [try the scanner without NFC](#check-a-ticket-without-nfc). |
+| [Quests](QuestsApp/) | Complete challenges, collect booth XP, claim rewards and customize a wristband. | [Build the app](#2-build-the-android-apps) and [explore quests without a band](#explore-quests-without-a-band). |
+
+To see both apps working together, [follow one wristband](#follow-one-wristband) from check-in through a booth visit. Gate writes the stamp and Quests reads it to award credit.
 
 [Quick start](#quick-start) · [Try the demo](#try-the-demo) · [How it works](#how-it-works) · [Repository map](#repository-map) · [Tests](#tests) · [Troubleshooting](#troubleshooting)
 
-| I want to… | Start here | What I need |
-| --- | --- | --- |
-| Explore tickets and generate a QR | [Run the dashboard](#1-start-the-dashboard-and-api) | Python 3.14 and a browser |
-| Try a gate shift without a band | [Connect Gate](#3-connect-gate-to-the-local-api) | Local API and an Android phone or emulator |
-| Explore quests, rewards and vouchers | [Build QuestsApp](#2-build-the-android-apps) | Android phone or emulator. The rewards service is simulated. |
-| Issue, stamp and customize a band | [Follow one wristband](#follow-one-wristband) | Both apps, the API, NFC hardware and a spare writable NTAG215 or larger |
-| Run a private LAN demo with portraits | [Set up the HTTPS gateway](database/README.md#android-https-gate-proxy) | Trusted network, OpenSSL and a Gate build configured for that gateway |
+For a browser-only demo, [start the dashboard](#1-start-the-dashboard-and-api) with Python 3.14. For physical testing, use an NFC phone and a spare writable NTAG215 or larger. Stored portraits require the [HTTPS gateway](database/README.md#android-https-gate-proxy).
 
 > [!IMPORTANT]
 > Use synthetic guests, disposable data and spare bands. The demo can register codes without an external issuer. The scanner gateway has no device accounts and allows thumbnail access without credentials. Keep it off public networks.
 
 ## Quick start
+
+For **Gate**, follow all three steps. For **Quests** alone, skip to [step 2](#2-build-the-android-apps). The dashboard and API support Gate. Quests can run without either service.
 
 ### 1. Start the dashboard and API
 
@@ -50,21 +53,21 @@ Leave this terminal running. On later starts, set `FESTIVAL_DB` to the same file
 
 ### 2. Build the Android apps
 
-Install Android Studio, Android SDK 37 and Platform Tools. Gate and QuestsApp are separate Gradle projects. Open the repository root for Gate or [QuestsApp/](QuestsApp/) for the attendee app. Both builds need access to [shared/](shared/).
+Install Android Studio, Android SDK 37 and Platform Tools. Gate and Quests are separate Gradle projects. Open the repository root for Gate or [QuestsApp/](QuestsApp/) for the attendee app. Both builds need access to [shared/](shared/).
 
 | App | Minimum Android API | Application ID | Debug APK |
 | --- | --- | --- | --- |
 | Gate | 24 | `ro.hackstage.checkin` | `app/build/outputs/apk/debug/app-debug.apk` |
-| QuestsApp | 26 | `com.example.questsapp` | `QuestsApp/app/build/outputs/apk/debug/app-debug.apk` |
+| Quests | 26 | `com.example.questsapp` | `QuestsApp/app/build/outputs/apk/debug/app-debug.apk` |
 
-For command-line builds, set `ANDROID_HOME` to the installed SDK or configure `sdk.dir` in each project's own `local.properties`. QuestsApp does not inherit the root project's SDK setting. For a standard Windows SDK install, set `$env:ANDROID_HOME = Join-Path $env:LOCALAPPDATA 'Android\Sdk'` in the build terminal. Use a compatible JDK such as Android Studio's bundled runtime.
+For command-line builds, set `ANDROID_HOME` to the installed SDK or configure `sdk.dir` in each project's own `local.properties`. Quests does not inherit the root project's SDK setting. For a standard Windows SDK install, set `$env:ANDROID_HOME = Join-Path $env:LOCALAPPDATA 'Android\Sdk'` in the build terminal. Use a compatible JDK such as Android Studio's bundled runtime.
 
 In a **second terminal at the repository root**, run the commands for the app you want. On macOS or Linux use `./gradlew` in place of `.\gradlew.bat`.
 
 ```powershell
 # Gate
 .\gradlew.bat assembleDebug
-# QuestsApp
+# Quests
 .\gradlew.bat -p QuestsApp assembleDebug
 ```
 
@@ -76,7 +79,7 @@ adb devices -l
 .\gradlew.bat -p QuestsApp installDebug
 ```
 
-QuestsApp can run independently. Its optional **Bag Check** sends a photo to Google's Gemini API. To try it, set `GEMINI_API_KEY` in `QuestsApp/local.properties` before building. Use a disposable test key and a synthetic image. The key is embedded in the APK.
+The optional **Bag Check** in Quests sends a photo to Google's Gemini API. To try it, set `GEMINI_API_KEY` in `QuestsApp/local.properties` before building. Use a disposable test key and a synthetic image. The key is embedded in the APK.
 
 ### 3. Connect Gate to the local API
 
@@ -106,9 +109,9 @@ On the Gate home screen, choose **Ticket lookup**, enter an identifier and tap *
 
 With `PASS-0006` open in the scanner, choose **Scan in** once, then **Next guest**. Look it up again and check today's count. Choose **Scan out** to record an exit. Looking up the guest alone never changes a count.
 
-### Explore QuestsApp without a band
+### Explore Quests without a band
 
-Open **Quests** and select **Scavenger Hunt: Palm Trees** to see a photo challenge. It asks for three distinct photos. The demo checks for duplicate images locally. It does not verify the subject of each photo. Open **Rewards** to see what the current balance can buy and **My vouchers & claims** to review saved vouchers.
+In Quests, open **Quests** and select **Scavenger Hunt: Palm Trees** to see a photo challenge. It asks for three distinct photos. The demo checks for duplicate images locally. It does not verify the subject of each photo. Open **Rewards** to see what the current balance can buy and **My vouchers & claims** to review saved vouchers.
 
 The [app's quest catalog](QuestsApp/app/src/main/java/com/example/questsapp/data/Models.kt) is defined in Kotlin. Seeding the API's sample quests does not replace this list.
 
@@ -118,7 +121,7 @@ The [app's quest catalog](QuestsApp/app/src/main/java/com/example/questsapp/data
 2. **Issue the band.** Compare the synthetic ID with the guest details. For the HTTP demo, choose **Match confirmed · Continue without sync** because portrait sync requires HTTPS. With a successful photo check, choose **Match confirmed · Issue wristband**. Hold a blank band still against the phone. Wait for **Wristband verified** before handing it over.
 3. **Record admission.** Open **Scan wristband**, tap the band, check the guest and choose **Scan in**. Use **Scan out** when the guest leaves. Normal entry and exit scans leave the band unchanged.
 4. **Visit a booth.** In Gate open **Scan wristband → Brand scans**, choose a named booth and tap the band to stamp it. Leave stamp mode before returning to admission.
-5. **Collect credit.** Open **My wristband** in QuestsApp and scan the same band. A recognized booth visit completes its quest. Scan again to check that the same booth earns no extra XP. **Add points** is a separate option for bands that carry points.
+5. **Collect credit.** Open **My wristband** in Quests and scan the same band. A recognized booth visit completes its quest. Scan again to check that the same booth earns no extra XP. **Add points** is a separate option for bands that carry points.
 6. **Customize and recheck.** Choose **Customize**, add a test social link or synthetic emergency details, then **Save to wristband**. Lift and present the same band again. Return to Gate and verify that the guest and booth stamps still appear.
 
 > [!NOTE]
@@ -134,37 +137,37 @@ flowchart LR
     API <--> DB[("SQLite")]
     Proxy <-->|"Thumbnails"| DB
     Gate <-->|"Issue, verify, stamp"| Band["NFC wristband"]
-    Band <-->|"Read visits, edit profile"| Quests["QuestsApp"]
+    Band <-->|"Read visits, edit profile"| Quests["Quests"]
     Quests <--> Room[("Room on device")]
     Quests -->|"Optional bag photo"| Gemini["Gemini API"]
 ```
 
 The diagram shows the LAN setup. The USB demo connects Gate directly to FastAPI. The band carries data between the apps even when they run on different phones.
 
-### Tickets and admission
+### Gate tickets and admission
 
 The dashboard can issue Fresh QR codes, add named attendees, search by pass or band, precheck guests and inspect admission records. A **Registered** ticket still needs precheck. A **Prechecked** ticket can be bound once eligibility checks pass. **Checked in** links the guest to an active physical band ID. A dashboard binding updates SQLite only. Use Gate to write a physical band.
 
 The demo calculates age on **10 July 2026**. Guests under 15 are ineligible and ages 15–17 require guardian verification. Review the [event configuration and seed data](database/init_central_db.py) before adapting the project to another event.
 
-### Offline scans and receipts
+### Gate offline scans and receipts
 
 Gate saves a compressed ticket snapshot for the selected server. Check **Tools → Ticket cache & sync** before going offline. A cache miss triggers a server lookup. A disconnected phone may miss recent refunds, blocks or new check-ins.
 
 Each confirmed direction creates a unique receipt. Gate retries the same receipt through WorkManager so a retry does not add another count. Daily totals use Europe/Bucharest time. After reconnecting, use **Sync now** and review pending and rejected scans. Clearing the ticket snapshot leaves unsent receipts intact. [Scanner sync and API contract](API_HANDOFF.md#incremental-scanner-sync)
 
-### Wristbands, quests and rewards
-
-- Both apps compile the [RAW v2 codec](shared/RawBand.kt) and [NDEF record handling](shared/BandNdef.kt). The signed ticket is the final record. The physical chip UID ties it to the band. Booth stamps and supported profile edits preserve that ticket.
-- [Booth assignments](shared/Booth.kt) connect Gate stamps to QuestsApp missions. Keep assignments stable while bands circulate. Stamping changes the band. The guest must read it in QuestsApp to collect credit.
-- Guests can complete quests, submit photo proof and exchange XP for vouchers. Room stores the local balance and rewards. The [rewards integration](QuestsApp/app/src/main/java/com/example/questsapp/di/AppModule.kt) uses `FakeRewardsRemote`. Voucher redemption is simulated. Unlocking the social link also uses a demo payment and makes no charge.
-- **Public fields are readable by nearby NFC readers.** A published Instagram, TikTok or Linktree link takes priority on a normal phone tap. Without a link, emergency text can open in QuestsApp's offline medical viewer. Medical details stay out of the URL. [Profile formats and tap behavior](ANDROID.md#raw-v2-rollout)
-
-### Identity and optional face comparison
+### Gate identity and optional face comparison
 
 Gate can read the printed machine-readable zone (MRZ), then use NFC to read an electronic ID. Manual ID entry is also available. A matching server thumbnail can skip the chip portrait download. With permission, Gate can upload and verify a missing chip portrait. For printed IDs, the operator reviews the crop before saving it. The scanner fetches stored photos on demand over HTTPS.
 
 The optional research build supports consent-based advance enrollment. The ticket stays prechecked until issuance. At entry, staff can reuse a matching saved embedding, enroll for the first time or issue a band without face enrollment. Comparison requires the server and has no liveness detection. Staff must still check the original ID. The InsightFace models are for the non-commercial research demo and are excluded from release builds. See [model setup and enrollment](ANDROID.md#optional-one-to-one-face-comparison) and [identity storage](database/README.md#identity-data).
+
+### Quests wristbands and rewards
+
+- Both apps compile the [RAW v2 codec](shared/RawBand.kt) and [NDEF record handling](shared/BandNdef.kt). The signed ticket is the final record. The physical chip UID ties it to the band. Booth stamps and supported profile edits preserve that ticket.
+- [Booth assignments](shared/Booth.kt) connect Gate stamps to Quests missions. Keep assignments stable while bands circulate. Stamping changes the band. The guest must read it in Quests to collect credit.
+- Guests can complete quests, submit photo proof and exchange XP for vouchers. Room stores the local balance and rewards. The [rewards integration](QuestsApp/app/src/main/java/com/example/questsapp/di/AppModule.kt) uses `FakeRewardsRemote`. Voucher redemption is simulated. Unlocking the social link also uses a demo payment and makes no charge.
+- **Public fields are readable by nearby NFC readers.** A published Instagram, TikTok or Linktree link takes priority on a normal phone tap. Without a link, emergency text can open in the offline medical viewer in Quests. Medical details stay out of the URL. [Profile formats and tap behavior](ANDROID.md#raw-v2-rollout)
 
 ## Repository map
 
@@ -172,7 +175,7 @@ The optional research build supports consent-based advance enrollment. The ticke
 | --- | --- |
 | [Gate check-in](app/src/main/java/com/example/memelcscanare/) | Kotlin, Jetpack Compose, CameraX, ML Kit, JMRTD, Scuba, ONNX Runtime, registration, writing and repair |
 | [Gate scanner](app/src/main/java/com/example/scannermemelc/) | Entry and exit, booth stamps, OkHttp, ticket cache, WorkManager, developer tools and shared UI |
-| [QuestsApp](QuestsApp/app/src/main/java/com/example/questsapp/) | Compose navigation, quests, wristband editor, bag check, Koin, Room, ZXing and Media3 |
+| [Quests](QuestsApp/app/src/main/java/com/example/questsapp/) | Compose navigation, quests, wristband editor, bag check, Koin, Room, ZXing and Media3 |
 | [Shared Kotlin](shared/) | Band encoding, public records and booth definitions |
 | [API](database/api.py) and [schema](database/init_central_db.py) | Python, FastAPI, Uvicorn, SQLite, admission, scanner sync and migrations |
 | [Dashboard](database/app/) | HTML, CSS and JavaScript served by the API |
@@ -202,7 +205,7 @@ On macOS or Linux with the environment activated, use `python -B -m unittest -v 
 
 | Symptom | What to check |
 | --- | --- |
-| Gate builds but QuestsApp cannot find the SDK | Set `ANDROID_HOME` for the terminal or open `QuestsApp/` in Android Studio to configure its SDK. |
+| Gate builds but Quests cannot find the SDK | Set `ANDROID_HOME` for the terminal or open `QuestsApp/` in Android Studio to configure its SDK. |
 | Dashboard loads but Gate cannot connect | Verify the saved URL, port forwarding and selected device. On a LAN, check the firewall, local network permission and mDNS resolution. Testing an address does not save it. |
 | Health check passes but photos fail | Check that the API and gateway use the same SQLite file and compatible versions. Use HTTPS and rebuild the debug APK after changing its trusted certificate. |
 | The band is already linked after a write interruption | Inspect the band and current binding before retrying. Repair needs an existing eligible binding. Clearing a band is destructive. |

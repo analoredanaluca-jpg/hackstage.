@@ -1,8 +1,17 @@
-# Hackstage repository guide
+# Gate and Quests
 
 ## Start here
 
-Hackstage has two independently built Android apps, shared wristband code, a Python API and a browser dashboard. Gate is for event staff. QuestsApp is for attendees. Both touch the same physical band. A change to one writer can affect every reader.
+This repository contains two Android apps with independent Gradle builds. Use **Gate** and **Quests** as their names in documentation and user-facing explanations. Keep the existing directory names, application IDs, package names and gateway hostnames in technical instructions.
+
+| Working on | Start in | Verify |
+| --- | --- | --- |
+| [Gate](#gate-workflows) for festival staff | `app/` at the repository root | Check-in, issuance, scanning and the relevant API behavior |
+| [Quests](#quests-workflows) for attendees | `QuestsApp/` | Missions, booth XP, rewards and wristband customization |
+| [Shared wristband behavior](#shared-wristband-contract) | `shared/` and `database/raw_band.py` | Read and rewrite the same test band in both apps |
+| [Gate services and dashboard](#api-storage-and-deployment) | `database/` | API contracts, migrations, gateway and browser workflows |
+
+Gate writes booth visits to the band. Quests reads them and credits XP locally. The dashboard manages admission records. Quests uses a separate local rewards store and a simulated rewards service.
 
 - Check `git status -sb` and the current branch before editing. Preserve existing changes. Fetch origin when reconciling branches. Treat hashes, device installs and past test counts in [HANDOVER.MD](HANDOVER.MD) as historical observations.
 - Read [README.md](README.md) for the demo, [ANDROID.md](ANDROID.md) for volunteer workflows, [API_HANDOFF.md](API_HANDOFF.md) for protocol details and [database/README.md](database/README.md) for administration, networking and deployment.
@@ -16,7 +25,7 @@ Hackstage has two independently built Android apps, shared wristband code, a Pyt
 | `app/` | Gate, the root Gradle build's single Android module `:app`. Application ID `ro.hackstage.checkin`, minimum SDK 24. |
 | `app/src/main/java/com/example/memelcscanare/` | Check-in launcher, document reads, portrait review, ticket registration, band issuance, repair and face verification. |
 | `app/src/main/java/com/example/scannermemelc/` | Entry and exit scanner, sponsor stamps, networking, offline cache, scan receipts, developer tools and shared UI. |
-| `QuestsApp/` | Independent Gradle project with its own `:app`, application ID `com.example.questsapp`, minimum SDK 26. Source starts at `QuestsApp/app/src/main/java/com/example/questsapp/`. |
+| `QuestsApp/` | Quests, an independent Gradle project with its own `:app`, application ID `com.example.questsapp`, minimum SDK 26. Source starts at `QuestsApp/app/src/main/java/com/example/questsapp/`. |
 | `shared/` | Kotlin package `ro.hackstage.band`. Both app builds include this directory through their main source sets. |
 | `database/` | FastAPI, SQLite, dashboard, API gateway, seeding, migrations and Python tests. |
 | `tools/prepare_face_models.py` | Optional local research model preparation. |
@@ -28,7 +37,7 @@ The two Gate packages each contain a `MainActivity.kt`. Check the package before
 
 Use Android Studio with SDK 37. Both apps target API 37 and compile Java source at level 11. Use a Gradle-compatible JDK such as Android Studio's bundled runtime. Each project has its own settings, build scripts and `gradle/libs.versions.toml`. At this revision the projects use Android Gradle Plugin 9.5.3 and Kotlin 2.2.10. Check version catalogs and module dependencies before changing versions.
 
-Run from the repository root in PowerShell. On macOS or Linux substitute `./gradlew` for `.\gradlew.bat`. The root wrapper accepts `-p QuestsApp` to select the second build.
+Run from the repository root in PowerShell. On macOS or Linux substitute `./gradlew` for `.\gradlew.bat`. The root wrapper accepts `-p QuestsApp` to select the Quests build. Set `ANDROID_HOME` or configure `sdk.dir` separately in each project's `local.properties`.
 
 ```powershell
 # Gate
@@ -36,14 +45,14 @@ Run from the repository root in PowerShell. On macOS or Linux substitute `./grad
 .\gradlew.bat assembleDebugAndroidTest
 .\gradlew.bat connectedDebugAndroidTest
 
-# QuestsApp
+# Quests
 .\gradlew.bat -p QuestsApp assembleDebug testDebugUnitTest lintDebug
 .\gradlew.bat -p QuestsApp connectedDebugAndroidTest
 ```
 
 Connected tests need a device or emulator. Check `adb devices -l` before installing. With one intended target use `.\gradlew.bat installDebug` or add `-p QuestsApp`. With multiple devices select one explicitly using `adb -s SERIAL install -r APK_PATH`. Each debug APK is under its project root at `app/build/outputs/apk/debug/app-debug.apk`. Unit reports live under `app/build/reports/tests/` and lint results under `app/build/reports/`.
 
-### Local API and dashboard
+### Local API and dashboard for Gate
 
 Use Python 3.14 and a fresh disposable database. Check that the selected filename is unused before initializing. Run from the repository root in a dedicated PowerShell terminal.
 
@@ -96,7 +105,7 @@ Keep guest tasks on the home screen and maintenance under **Tools**. `DeveloperT
 
 Use Compose, Material 3, ViewModel and coroutines. Check both packages' `ui/theme/` directories for the shared palette, typography and buttons. Preserve contrast in light and dark themes, readable labels, large touch targets and scrolling on compact displays. Scanner strings use English defaults in `app/src/main/res/values/strings.xml` and Romanian overrides in `values-ro/strings.xml`. Use resource IDs in localized UI tests.
 
-## QuestsApp
+## Quests workflows
 
 | Area | Entry points and behavior |
 | --- | --- |
