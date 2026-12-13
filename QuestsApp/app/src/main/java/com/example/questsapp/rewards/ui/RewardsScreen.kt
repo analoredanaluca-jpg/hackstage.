@@ -35,6 +35,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.layout.onSizeChanged
 import com.example.questsapp.R
 import com.example.questsapp.ui.BACKDROP_HEIGHT
@@ -272,10 +273,11 @@ private fun RewardCatalogCard(item: RewardItemUi, onOpen: () -> Unit) {
     val isRaffle = r.kind == RewardKind.RAFFLE
     val soldOut = item.availability == Availability.SOLD_OUT
 
+    // Fiecare categorie își păstrează mereu culoarea (verde / mov / auriu), nu doar când îți permiți recompensa.
     AppCard(
         modifier = Modifier.alpha(if (soldOut) 0.55f else 1f),
-        background = if (item.canClaim) CARD_FEATURED else CARD,
-        borderColor = if (item.canClaim) accent.copy(alpha = 0.55f) else BORDER,
+        background = accent.copy(alpha = if (item.canClaim) 0.10f else 0.06f).compositeOver(CARD),
+        borderColor = accent.copy(alpha = if (item.canClaim) 0.6f else 0.3f),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
         onClick = onOpen,
     ) {
@@ -297,8 +299,16 @@ private fun RewardCatalogCard(item: RewardItemUi, onOpen: () -> Unit) {
                 Text(status, color = statusColor, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             Column(horizontalAlignment = Alignment.End) {
-                Text(r.costXp.fmt(), color = if (item.canAfford) accent else Color.White, fontFamily = Anton, fontSize = 22.sp, lineHeight = 26.sp)
+                Text(r.costXp.fmt(), color = accent, fontFamily = Anton, fontSize = 22.sp, lineHeight = 26.sp)
                 Text(if (isRaffle) "pts / ticket" else "pts", color = MUTED, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+            }
+        }
+        if (!item.canAfford && !soldOut) {
+            // Bară subțire în culoarea categoriei: cât de aproape ești de recompensă.
+            val pct = (1f - item.missingXp.toFloat() / r.costXp).coerceIn(0f, 1f)
+            Spacer(Modifier.height(10.dp))
+            Box(Modifier.fillMaxWidth().height(3.dp).clip(CircleShape).background(Color(0xFF1B2028))) {
+                Box(Modifier.fillMaxWidth(pct).fillMaxHeight().background(accent.copy(alpha = 0.8f)))
             }
         }
     }
@@ -318,7 +328,7 @@ private fun RewardDetailsDialog(item: RewardItemUi, onAction: () -> Unit, onDism
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Top) {
             Text(r.title.uppercase(), color = Color.White, fontFamily = Anton, fontSize = 26.sp, lineHeight = 31.sp, modifier = Modifier.weight(1f))
             Column(horizontalAlignment = Alignment.End) {
-                Text(r.costXp.fmt(), color = if (item.canAfford) accent else Color.White, fontFamily = Anton, fontSize = 26.sp, lineHeight = 31.sp)
+                Text(r.costXp.fmt(), color = accent, fontFamily = Anton, fontSize = 26.sp, lineHeight = 31.sp)
                 Text(if (isRaffle) "points / ticket" else "points", color = MUTED, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
             }
         }
