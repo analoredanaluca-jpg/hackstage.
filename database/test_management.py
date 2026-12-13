@@ -283,6 +283,44 @@ class ManagementTest(unittest.TestCase):
         self.assertNotIn("_sealed", self.ticket())
         self.assertNotIn("key_bytes", self.ticket())
 
+    def test_precheck_face(self):
+        import hashlib
+        from face import encode, MODEL
+        from identity import pack_int5
+
+        c = self.client
+        path = "/api/tickets/precheck-face"
+        photo = "/admin/tickets/PASS-0001/thumbnail"
+        buf = BytesIO()
+        Image.new("RGB", (20, 20), "blue").save(buf, "JPEG")
+        self.assertEqual(c.put(photo, content=buf.getvalue()).status_code, 200)
+        preview = c.get(photo + "?preview=true").content
+        form = dict(pass_id="PASS-0001", cei_ref="CEI-880001", model=MODEL,
+                    face_int5=encode(pack_int5([15, -12] * 256)),
+                    photo_sha256=hashlib.sha256(preview).hexdigest())
+        for wrong in (dict(cei_ref="OTHER"), dict(photo_sha256="changed")):
+            self.assertEqual(c.post(path, json=dict(form, **wrong)).status_code, 409)
+        self.assertEqual(c.post(path, json=form).status_code, 200)
+        self.assertEqual(c.post(path, json=form).status_code, 409)
+        ticket = self.ticket()
+        self.assertTrue(ticket["has_thumbnail"] and ticket["face_prechecked"])
+        self.assertEqual(ticket["status"], "PRECHECKED")
+        self.assertIsNone(ticket["wristband_uid"])
+        validated = c.post("/api/validate", json={"query": form["cei_ref"]}).json()["ticket"]
+        self.assertNotIn("face_int5", validated)
+        bind = dict(pass_id=form["pass_id"], wristband_uid="04ABCD", model=MODEL,
+                    precheck_revision=validated["precheck_revision"], capacity=391, format=2)
+        route = "/api/band/raw-face-bind"
+        self.assertEqual(c.post(route, json=dict(bind, precheck_revision="stale")).status_code, 409)
+        self.assertEqual(c.post(route, json=dict(bind, capacity=390)).status_code, 409)
+        self.assertIsNone(self.ticket()["wristband_uid"])
+        issued = c.post(route, json=bind).json()
+        self.assertEqual(issued["ndef_bytes"], 391)
+        self.assertEqual(self.ticket()["status"], "CHECKED_IN")
+        self.assertEqual(c.post(path, json=form).status_code, 409)
+        self.assertEqual(c.delete(photo).status_code, 200)
+        self.assertFalse(self.ticket()["face_prechecked"])
+
     def test_face_band_round_trip(self):
         from face import encode, MODEL
         from identity import pack_int5

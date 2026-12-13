@@ -141,9 +141,30 @@ object GateApiClient {
             needsGuardian = needsGuardian,
             reason = reason,
             ticket = ticket,
+            supportsPrecheck = ticketJson?.has("precheck_revision") == true,
+            precheckRevision = ticketJson?.optString("precheck_revision")
+                ?.takeIf { it.matches(Regex("[a-f0-9]{32}")) },
             supportsFace = ticketJson?.optString("face_model") == FACE_MODEL,
             isHttpError = false
         )
+    }
+
+    suspend fun precheckFace(
+        baseUrl: String,
+        ticket: TicketInfo,
+        photoHash: String,
+        template: ByteArray
+    ): Boolean = withContext(Dispatchers.IO) {
+        val base = normalizeBaseUrl(baseUrl)
+        require(base.startsWith("https://") && template.size == 320)
+        val payload = JSONObject().apply {
+            put("pass_id", ticket.passId)
+            put("cei_ref", ticket.ceiRef)
+            put("model", FACE_MODEL)
+            put("photo_sha256", photoHash)
+            put("face_int5", template.b64())
+        }
+        postJson("$base/api/tickets/precheck-face", payload).optBoolean("prechecked")
     }
 
     fun bindWristbandBlocking(
@@ -153,7 +174,8 @@ object GateApiClient {
         deviceId: String = "SCANNER-1",
         guardianOverride: Boolean = false,
         faceTemplate: ByteArray? = null,
-        capacity: Int
+        capacity: Int,
+        precheckRevision: String? = null
     ): BindResult {
         val cleanUrl = normalizeBaseUrl(baseUrl)
         val payload = JSONObject().apply {
@@ -163,14 +185,19 @@ object GateApiClient {
             put("capacity", capacity)
             put("device_id", deviceId)
             put("guardian_override", guardianOverride)
-            if (faceTemplate != null) {
-                require(cleanUrl.startsWith("https://") && faceTemplate.size == 320)
+            if (faceTemplate != null || precheckRevision != null) {
+                require(cleanUrl.startsWith("https://"))
                 put("model", FACE_MODEL)
-                put("face_int5", faceTemplate.b64())
+                if (faceTemplate != null) {
+                    require(faceTemplate.size == 320 && precheckRevision == null)
+                    put("face_int5", faceTemplate.b64())
+                } else {
+                    put("precheck_revision", precheckRevision)
+                }
             }
         }
 
-        val route = if (faceTemplate == null) "/api/band/raw-bind" else "/api/band/raw-face-bind"
+        val route = if (faceTemplate == null && precheckRevision == null) "/api/band/raw-bind" else "/api/band/raw-face-bind"
         val response = postJson(cleanUrl + route, payload, timeoutMs = 4000)
         val isError = response.optBoolean("_http_error", false)
         val ok = !isError && response.optBoolean("ok", false) && response.optInt("format") == 2

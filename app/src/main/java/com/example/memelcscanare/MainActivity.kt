@@ -177,6 +177,7 @@ class MainActivity : ComponentActivity() {
                                     ?: uiState.scannedQuery
                                 nfcController.enableWristbandWriterMode(
                                     faceTemplate = uiState.faceTemplate,
+                                    precheckRevision = uiState.selectedRevision,
                                     baseUrl = uiState.apiBaseUrl,
                                     passId = passId,
                                     guardianOverride = uiState.guardianOverride,

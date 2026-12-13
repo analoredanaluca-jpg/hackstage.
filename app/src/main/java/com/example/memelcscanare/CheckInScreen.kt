@@ -78,7 +78,7 @@ fun CheckInScreen(
     onStartManualLookup: () -> Unit,
     onStartRegisterTicket: () -> Unit,
     onTicketQrScanned: (String) -> Unit,
-    onPhotoMatch: (ByteArray?) -> Unit,
+    onPhotoMatch: (ByteArray?, Boolean) -> Unit,
     onOpenScanner: () -> Unit,
     onOpenCache: () -> Unit,
     onRepair: () -> Unit,

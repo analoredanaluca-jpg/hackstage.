@@ -399,7 +399,7 @@ function ticketDetail(t,advance=false) {
       ${artifactControls("thumbnail",t.has_thumbnail)}
     </div>
     <div class="block"><h3>Face fingerprint · 512D INT5</h3>
-      <p id="fingerStatus">${t.has_fingerprint?"Stored · 320 bytes":"No fingerprint stored"}</p>
+      <p id="fingerStatus">${t.face_prechecked?"Photo and face embedding ready for check-in":t.has_fingerprint?"Stored · 320 bytes":"No fingerprint stored"}</p>
       <textarea id="values" aria-label="Fingerprint values" rows="3" placeholder="Paste 512 integers from -16 to 15 as JSON, CSV or plain text"></textarea>
       ${artifactControls("fingerprint",t.has_fingerprint)}
     </div>`);

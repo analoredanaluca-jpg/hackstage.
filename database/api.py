@@ -1,5 +1,6 @@
 from contextlib import closing
 import base64
+import hashlib
 import json
 import time
 import uuid
@@ -75,6 +76,15 @@ class BindRequest(BaseModel):
 
 class FaceBindRequest(BindRequest):
     model: Literal["buffalo_l-r50-int5-v1"]
+    face_int5: str | None = None
+    precheck_revision: str | None = None
+
+
+class PrecheckFaceRequest(BaseModel):
+    pass_id: str
+    cei_ref: str
+    model: Literal["buffalo_l-r50-int5-v1"]
+    photo_sha256: str
     face_int5: str
 
 
@@ -172,14 +182,16 @@ def list_tickets(request: Request, since: str | None = None, photos: bool = Fals
                (SELECT count(*) FROM scan_actions a WHERE a.pass_id=t.pass_id
                 AND a.scan_date=s.scan_date AND direction='OUT') AS scans_out_today,
                i.thumbnail_jxl IS NOT NULL AS has_thumbnail,
-               i.face_int5 IS NOT NULL AS has_fingerprint
+               i.face_int5 IS NOT NULL AS has_fingerprint,
+               EXISTS(SELECT 1 FROM precheck_faces p WHERE p.pass_id=t.pass_id
+                      AND p.model=?) AS face_prechecked
         FROM tickets t
         LEFT JOIN wristbands w ON w.pass_id = t.pass_id
         LEFT JOIN ticket_identity i ON i.pass_id = t.pass_id
         LEFT JOIN band_faces f ON f.pass_id=t.pass_id AND f.wristband_uid=w.wristband_uid
         LEFT JOIN ticket_scans s ON s.pass_id = t.pass_id AND s.scan_date = ?
         ORDER BY t.pass_id
-        """, (festival_day(),)
+        """, (face.MODEL, festival_day(),)
     ).fetchall()
     key = raw_band.signing_key(conn)
     conn.close()
@@ -267,6 +279,12 @@ def validate_ticket(req: ValidateRequest):
         t = dict(row)
         t.update(scan_counts(conn, t["pass_id"], festival_day()))
         t["face_model"] = face.MODEL
+        if t["status"] == "PRECHECKED":
+            saved = conn.execute(
+                "SELECT revision FROM precheck_faces WHERE pass_id=? AND model=?",
+                (t["pass_id"], face.MODEL),
+            ).fetchone()
+            t["precheck_revision"] = saved["revision"] if saved else None
     if t["status"] == "REFUNDED" or t["status"] == "BLOCKED":
         return {"allowed": False, "needs_guardian": False, "reason": f"Ticket status is {t['status']}", "ticket": t}
 
@@ -296,14 +314,39 @@ def require_local_gateway(request: Request):
         raise HTTPException(403, "Use the HTTPS gate gateway.")
 
 
+@app.post("/api/tickets/precheck-face", dependencies=[Depends(require_local_gateway)])
+def precheck_face(req: PrecheckFaceRequest):
+    packed = face.vector(req.face_int5)
+    with transaction() as conn:
+        row = conn.execute("""
+            SELECT i.thumbnail_jxl FROM tickets t JOIN ticket_identity i USING(pass_id)
+            WHERE t.pass_id=? AND UPPER(t.cei_ref)=? AND t.status='PRECHECKED'
+              AND NOT EXISTS (SELECT 1 FROM wristbands WHERE pass_id=t.pass_id)
+              AND NOT EXISTS (SELECT 1 FROM precheck_faces WHERE pass_id=t.pass_id)
+        """, (req.pass_id, req.cei_ref.strip().upper())).fetchone()
+        if not row or not row["thumbnail_jxl"]:
+            raise HTTPException(409, "Check the document, photo and precheck status.")
+        preview = identity.preview_png(row["thumbnail_jxl"])
+        if hashlib.sha256(preview).hexdigest() != req.photo_sha256:
+            raise HTTPException(409, "Photo changed. Review it again.")
+        conn.execute("UPDATE ticket_identity SET face_int5=? WHERE pass_id=?", (packed, req.pass_id))
+        conn.execute("INSERT INTO precheck_faces VALUES (?, ?, ?)",
+                     (req.pass_id, face.MODEL, uuid.uuid4().hex))
+    return {"prechecked": True}
+
+
 @app.post("/api/band/raw-face-bind", dependencies=[Depends(require_local_gateway)])
 @app.post("/api/band/face-bind", dependencies=[Depends(require_local_gateway)])
 def bind_face(req: FaceBindRequest):
     # A separate route prevents old servers silently binding without a template.
+    if (req.face_int5 is None) == (req.precheck_revision is None):
+        raise HTTPException(422, "Select one face reference.")
+    if req.precheck_revision is not None:
+        return issue_wristband(req, revision=req.precheck_revision)
     return issue_wristband(req, face.vector(req.face_int5))
 
 
-def issue_wristband(req, packed=None):
+def issue_wristband(req, packed=None, revision=None):
     with transaction() as conn:
         t = conn.execute("SELECT * FROM tickets WHERE pass_id = ?", (req.pass_id,)).fetchone()
         if not t:
@@ -311,6 +354,14 @@ def issue_wristband(req, packed=None):
         uid = req.wristband_uid.strip().upper()
         if not uid.isascii() or not uid.isalnum() or len(uid) > 64:
             raise HTTPException(422, "Invalid physical UID.")
+        if revision is not None:
+            saved = conn.execute("""
+                SELECT i.face_int5 FROM precheck_faces p JOIN ticket_identity i USING(pass_id)
+                WHERE p.pass_id=? AND p.model=? AND p.revision=? AND i.thumbnail_jxl IS NOT NULL
+            """, (req.pass_id, face.MODEL, revision)).fetchone()
+            if not saved or not saved["face_int5"]:
+                raise HTTPException(409, "Precheck changed. Review the ID again.")
+            packed = saved["face_int5"]
         bind_band(conn, t, uid, req.device_id, req.guardian_override)
         sealed = None
         if packed is not None:

@@ -79,7 +79,9 @@ data class ValidateResult(
     val isHttpError: Boolean = false,
     val httpStatus: Int? = null,
     val fromCache: Boolean = false,
-    val supportsFace: Boolean = false
+    val supportsFace: Boolean = false,
+    val precheckRevision: String? = null,
+    val supportsPrecheck: Boolean = false
 ) {
     val canRegister: Boolean
         get() = !allowed && !needsGuardian && ticket == null &&
@@ -106,6 +108,7 @@ data class RegisterTicketResult(
 
 data class CheckInUiState(
     val faceTemplate: ByteArray? = null,
+    val selectedRevision: String? = null,
     val state: CheckInState = CheckInState.IDLE,
     val apiBaseUrl: String = com.example.scannermemelc.DEFAULT_SERVER,
     val apiHealthy: Boolean? = null,
@@ -132,13 +135,14 @@ data class CheckInUiState(
     val regTicketCode: String = ""
 )
 
-internal fun CheckInUiState.afterPhotoMatch(template: ByteArray? = null): CheckInUiState {
+internal fun CheckInUiState.afterPhotoMatch(template: ByteArray? = null, reuse: Boolean = false): CheckInUiState {
     if (state != CheckInState.PHOTO_REVIEW) return this
     return copy(
         state = CheckInState.BRACELET_WRITE,
         bandWrite = BandWrite.Ready,
         errorMessage = null,
-        faceTemplate = template?.takeIf { it.size == 320 && canEnrollFace() },
+        selectedRevision = validateResult?.precheckRevision?.takeIf { reuse && canEnrollFace() },
+        faceTemplate = template?.takeIf { !reuse && it.size == 320 && canEnrollFace() },
         ceiReadResult = ceiReadResult?.copy(portrait = null)
     )
 }

@@ -427,9 +427,9 @@ class CheckInViewModel : ViewModel() {
         }
     }
 
-    fun confirmPhotoMatch(template: ByteArray? = null) {
+    fun confirmPhotoMatch(template: ByteArray? = null, reuse: Boolean = false) {
         history.clear()
-        _uiState.update { it.afterPhotoMatch(template) }
+        _uiState.update { it.afterPhotoMatch(template, reuse) }
     }
 
     fun onBandWriteUpdate(step: BandWrite) {
@@ -440,6 +440,7 @@ class CheckInViewModel : ViewModel() {
                     state = CheckInState.BOUND_CONFIRMATION,
                     bandWrite = step,
                     faceTemplate = null,
+                    selectedRevision = null,
                     isLoading = false,
                     errorMessage = null
                 )

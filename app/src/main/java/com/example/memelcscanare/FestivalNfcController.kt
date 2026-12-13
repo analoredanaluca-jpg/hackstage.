@@ -261,6 +261,7 @@ class FestivalNfcController(private val activity: ComponentActivity) {
 
     fun enableWristbandWriterMode(
         faceTemplate: ByteArray?,
+        precheckRevision: String?,
         baseUrl: String,
         passId: String,
         guardianOverride: Boolean,
@@ -311,7 +312,7 @@ class FestivalNfcController(private val activity: ComponentActivity) {
                 writingBand = true
                 try {
                     val result = bindAndWriteWristbandTag(
-                        tag, baseUrl, passId, guardianOverride, session, faceTemplate, ::publish
+                        tag, baseUrl, passId, guardianOverride, session, faceTemplate, precheckRevision, ::publish
                     )
                     publish(result)
                 } finally {
@@ -331,6 +332,7 @@ class FestivalNfcController(private val activity: ComponentActivity) {
         guardianOverride: Boolean,
         session: Int,
         faceTemplate: ByteArray?,
+        precheckRevision: String?,
         publish: (BandWrite) -> Unit
     ): BandWrite {
         val uid = tag.bandUid()
@@ -349,7 +351,7 @@ class FestivalNfcController(private val activity: ComponentActivity) {
                     return BandWrite.Stopped("This band already contains data. Inspect it or use a blank band.")
                 }
             } else {
-                if (faceTemplate != null) {
+                if (faceTemplate != null || precheckRevision != null) {
                     return BandWrite.Stopped("Face enrollment needs a formatted NTAG215 or larger.")
                 }
                 requireNotNull(formatter).connect()
@@ -359,6 +361,7 @@ class FestivalNfcController(private val activity: ComponentActivity) {
             requested = true
             val binding = GateApiClient.bindWristbandBlocking(
                 faceTemplate = faceTemplate,
+                precheckRevision = precheckRevision,
                 capacity = ndef?.maxSize ?: 48, // Conservative limit before first format.
                 baseUrl = baseUrl,
                 passId = passId,
@@ -370,7 +373,7 @@ class FestivalNfcController(private val activity: ComponentActivity) {
                 else BandWrite.Stopped("The server didn’t confirm the link. Inspect this band or check the dashboard before trying again.", false)
             }
             val raw = binding.rawBand(uid, passId)
-            if ((raw.face != null) != (faceTemplate != null)) {
+            if ((raw.face != null) != (faceTemplate != null || precheckRevision != null)) {
                 return BandWrite.Stopped("The server linked this band but the face record could not be confirmed.", false)
             }
             val message = ro.hackstage.band.rawMessage(raw.encode(uid))

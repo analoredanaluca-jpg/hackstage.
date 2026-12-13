@@ -96,6 +96,27 @@ CREATE TABLE IF NOT EXISTS ticket_identity (
         (typeof(face_int5) = 'blob' AND length(face_int5) = 320))
 );
 
+-- Only explicit pre-check-in enrollments are eligible for reuse.
+CREATE TABLE IF NOT EXISTS precheck_faces (
+    pass_id TEXT PRIMARY KEY REFERENCES ticket_identity(pass_id) ON DELETE CASCADE,
+    model TEXT NOT NULL,
+    revision TEXT NOT NULL
+);
+
+CREATE TRIGGER IF NOT EXISTS invalidate_precheck_face
+AFTER UPDATE OF thumbnail_jxl, face_int5 ON ticket_identity
+WHEN NEW.thumbnail_jxl IS NOT OLD.thumbnail_jxl OR NEW.face_int5 IS NOT OLD.face_int5
+BEGIN
+    DELETE FROM precheck_faces WHERE pass_id = OLD.pass_id;
+END;
+
+CREATE TRIGGER IF NOT EXISTS invalidate_precheck_document
+AFTER UPDATE OF cei_ref ON tickets
+WHEN NEW.cei_ref IS NOT OLD.cei_ref
+BEGIN
+    DELETE FROM precheck_faces WHERE pass_id = OLD.pass_id;
+END;
+
 CREATE TABLE IF NOT EXISTS band_faces (
     pass_id TEXT PRIMARY KEY REFERENCES ticket_identity(pass_id) ON DELETE CASCADE,
     wristband_uid TEXT NOT NULL UNIQUE REFERENCES wristbands(wristband_uid) ON DELETE CASCADE,

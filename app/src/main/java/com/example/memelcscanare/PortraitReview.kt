@@ -31,7 +31,8 @@ internal data class Photos(
     val chip: Bitmap? = null,
     val ticket: Bitmap? = null,
     val message: String,
-    val failed: Boolean = false
+    val failed: Boolean = false,
+    val photoHash: String? = null
 )
 
 private fun fetchPhoto(request: Request, client: OkHttpClient): ByteArray? {
@@ -104,7 +105,8 @@ internal suspend fun loadPhotos(
         }
         val thumbnail = decodePortrait(context, bytes, false)
             ?: return@withContext failure("Could not display the server photo.")
-        Photos(chip, thumbnail, if (saved) "Thumbnail saved" else "Photo on file")
+        val hash = java.security.MessageDigest.getInstance("SHA-256").digest(bytes).toHexString()
+        Photos(chip, thumbnail, if (saved) "Thumbnail saved" else "Photo on file", photoHash = hash)
     } catch (e: CancellationException) {
         throw e
     } catch (e: PhotoError) {
@@ -148,7 +150,7 @@ internal fun CheckInUiState.canEnrollFace() = validateResult?.supportsFace == tr
 @Composable
 internal fun PortraitReview(
     state: CheckInUiState,
-    onMatch: (ByteArray?) -> Unit,
+    onMatch: (ByteArray?, Boolean) -> Unit,
     onCancel: () -> Unit,
     cameraGranted: Boolean = false,
     requestCamera: () -> Unit = {}
@@ -174,6 +176,7 @@ internal fun PortraitReview(
     val review = state.state == CheckInState.PHOTO_REVIEW
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
+    var prepared by remember(ticket, server) { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
     val available = remember { ArcFace.available(context) }
     Column(
@@ -191,7 +194,7 @@ internal fun PortraitReview(
             LinearProgressIndicator(Modifier.fillMaxWidth())
             Text("Checking the server photo…")
         } else {
-            val image = result.chip ?: result.ticket
+            val image = result.ticket ?: result.chip
             if (image != null) {
                 Image(image.asImageBitmap(), "Attendee portrait", Modifier.fillMaxWidth().height(if (review) 206.dp else 128.dp))
             }
@@ -207,18 +210,34 @@ internal fun PortraitReview(
                     }) { Text(if (cameraGranted) "Capture ID portrait" else "Allow camera for ID portrait") }
                 }
                 Text("Compare the guest with the original ID and any photo shown. If they match, continue to the wristband step.")
-                if (state.canEnrollFace() && image != null && available) {
-                    val source = if (result.chip != null) "ID chip" else "saved ticket photo"
+                if (prepared) {
+                    Text("Pre-check-in saved. Photo and embedding are ready. No wristband issued.")
+                    Button(onClick = onCancel) { Text("Done") }
+                } else if (state.canEnrollFace() && state.validateResult?.precheckRevision != null &&
+                    result.ticket != null) {
+                    Text("Face embedding on file. With consent, encrypt it on the wristband.")
+                    OutlinedButton(onClick = { onMatch(null, true) }, modifier = Modifier.fillMaxWidth()) {
+                        Text("Match confirmed · Use saved embedding")
+                    }
+                } else if (state.canEnrollFace() && image != null && available) {
+                    val source = if (result.ticket != null) "saved ticket photo" else "ID chip"
                     Text("Optional research demo · Use the $source only with the guest’s consent. " +
-                        "A face template will be stored on the server and encrypted on the wristband.",
+                        "Pre-check-in saves the embedding on the server. Enrollment also writes it encrypted to a wristband.",
                         style = MaterialTheme.typography.bodyMedium)
-                    OutlinedButton(enabled = !busy, modifier = Modifier.fillMaxWidth(), onClick = {
+                    fun enroll(precheckOnly: Boolean) {
                         busy = true
                         error = ""
                         scope.launch {
                             try {
                                 val template = withContext(Dispatchers.Default) { ArcFace.embed(context, image) }
-                                onMatch(template)
+                                if (precheckOnly) {
+                                    prepared = GateApiClient.precheckFace(
+                                        server, requireNotNull(ticket), requireNotNull(result.photoHash), template
+                                    )
+                                    if (!prepared) error = "Could not confirm pre-check-in. Scan the ID again."
+                                } else {
+                                    onMatch(template, false)
+                                }
                             } catch (e: CancellationException) {
                                 throw e
                             } catch (_: FaceCaptureError) {
@@ -229,20 +248,28 @@ internal fun PortraitReview(
                                 busy = false
                             }
                         }
-                    }) { Text(if (busy) "Preparing template…" else "Match confirmed · Enroll face with consent") }
+                    }
+                    if (state.validateResult?.supportsPrecheck == true && result.photoHash != null) {
+                        Button(enabled = !busy, modifier = Modifier.fillMaxWidth(), onClick = { enroll(true) }) {
+                            Text("Match confirmed · Pre-check in with consent")
+                        }
+                    }
+                    OutlinedButton(enabled = !busy, modifier = Modifier.fillMaxWidth(), onClick = { enroll(false) }) {
+                        Text(if (busy) "Preparing template…" else "Match confirmed · Enroll and issue band")
+                    }
                     if (error.isNotEmpty()) Text(error, color = MaterialTheme.colorScheme.error)
                 }
                 if (state.ceiReadResult?.chipRead == true && image != null && available &&
                     state.canStorePortrait() && state.validateResult?.supportsFace != true) {
                     Text("Face enrollment needs the updated gate server.", style = MaterialTheme.typography.bodySmall)
                 }
-                Button(enabled = !busy, onClick = { onMatch(null) }, modifier = Modifier.fillMaxWidth()) {
+                if (!prepared) Button(enabled = !busy, onClick = { onMatch(null, false) }, modifier = Modifier.fillMaxWidth()) {
                     Text(if (result.failed) "Match confirmed · Continue without sync" else "Match confirmed · Issue wristband")
                 }
             }
         }
-        if (review) {
-            OutlinedButton(onClick = onCancel, modifier = Modifier.fillMaxWidth()) { Text("Mismatch or cancel") }
+        if (review && !prepared) {
+            OutlinedButton(enabled = !busy, onClick = onCancel, modifier = Modifier.fillMaxWidth()) { Text("Mismatch or cancel") }
         }
     }
 }

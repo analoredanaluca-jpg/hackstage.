@@ -52,7 +52,7 @@ internal fun BandWriteContent(
         is BandWrite.Verified -> "Wristband verified"
     }
     val instruction = when (step) {
-        BandWrite.Ready -> if (state.faceTemplate == null) {
+        BandWrite.Ready -> if (state.faceTemplate == null && state.selectedRevision == null) {
             "Hold one blank NTAG215 against the back of the phone. Keep it still until prompted."
         } else {
             "Use a formatted NTAG215 or larger for face enrollment. Keep it still against the phone."

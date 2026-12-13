@@ -40,8 +40,8 @@ class FaceUiTest {
             ceiReadResult = CeiReadResult("", validate.ticket!!.ceiRef, "Guest", "", "", photo, chipRead = true),
             validateResult = validate)
         val result = AtomicReference<ByteArray?>()
-        ui.setContent { ScannerMemelcTheme { PortraitReview(state, { result.set(it) }, {}) } }
-        val action = "Match confirmed · Enroll face with consent"
+        ui.setContent { ScannerMemelcTheme { PortraitReview(state, { template, _ -> result.set(template) }, {}) } }
+        val action = "Match confirmed · Enroll and issue band"
         waitFor(action)
         assertNull(result.get())
         ui.onNodeWithText(action).performScrollTo().performClick()

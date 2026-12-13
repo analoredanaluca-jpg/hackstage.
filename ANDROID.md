@@ -67,7 +67,9 @@ python tools/prepare_face_models.py --non-commercial-research
 
 The script checks the archive SHA-256 and extracts SCRFD and ArcFace R50 into the ignored `app/face-models/` directory. Release builds exclude these models. Install the updated [API and gateway](database/README.md) together on a trusted isolated network.
 
-1. Read the electronic ID and compare the person with the displayed portrait. With the guest’s consent, select **Match confirmed · Enroll face with consent**. The app uses the chip photo when available, otherwise the saved ticket thumbnail after a matching chip read. The ordinary **Match confirmed · Issue wristband** action skips enrollment.
+For advance enrollment, use an unbound PRECHECKED ticket and the HTTPS gateway. Read the electronic ID and compare the guest with the saved portrait. With consent, select **Match confirmed · Pre-check in with consent**. Wait for confirmation and tap **Done**. The phone generates the embedding from the displayed server thumbnail. The ticket stays PRECHECKED without a wristband.
+
+1. At entry, read the electronic ID again. When the document matches and the server confirms the photo, the reader skips downloading the portrait from the chip. Compare the guest with the displayed photo. With consent, choose **Match confirmed · Use saved embedding**. The server encrypts the saved reference for this band. For first-time enrollment choose **Match confirmed · Enroll and issue band**. The ordinary **Match confirmed · Issue wristband** action skips enrollment.
 2. Hold a formatted, writable NTAG215 or larger still until verified. If prompted, lift and re-tap that same band to verify it.
 3. Scan the enrolled band, choose **Check face** and frame one consenting guest in the rear camera. The camera compares automatically as soon as it detects one face. It stops after one comparison or 30 seconds without a usable frame. The phone sends a quantized vector over HTTPS and discards the frame. The comparison requires the server. It provides no liveness detection. Always review the ID manually.
 
