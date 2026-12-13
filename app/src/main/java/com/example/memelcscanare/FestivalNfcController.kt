@@ -264,38 +264,63 @@ class FestivalNfcController(private val activity: ComponentActivity) {
         baseUrl: String,
         passId: String,
         guardianOverride: Boolean,
-        onBoundAndWritten: (BindResult) -> Unit,
-        onError: (String) -> Unit
+        verification: BandWrite.Verify?,
+        onUpdate: (BandWrite) -> Unit
     ) {
+        fun unavailable() {
+            onUpdate(if (verification == null) {
+                BandWrite.Stopped("Enable NFC on this phone, then try again.")
+            } else {
+                BandWrite.Verify(verification.band, verification.reason, readerOff = true)
+            })
+        }
+
         val adapter = nfcAdapter
         if (adapter == null || !adapter.isEnabled) {
-            onError("NFC is unavailable or disabled on this device.")
+            unavailable()
             return
         }
 
         disableReaderMode()
-
         val session = readerSession
         val claimed = java.util.concurrent.atomic.AtomicBoolean()
         val flags = NfcAdapter.FLAG_READER_NFC_A or NfcAdapter.FLAG_READER_NFC_B or
             NfcAdapter.FLAG_READER_NO_PLATFORM_SOUNDS
+        fun publish(step: BandWrite) {
+            mainHandler.post { if (session == readerSession) onUpdate(step) }
+        }
         try {
             adapter.enableReaderMode(activity, { tag ->
                 if (session != readerSession || !claimed.compareAndSet(false, true)) return@enableReaderMode
+                if (verification != null) {
+                    val result = verification.band.verify(tag.bandUid()) {
+                        val ndef = Ndef.get(tag) ?: return@verify null
+                        try {
+                            ndef.connect()
+                            ndef.ndefMessage?.toByteArray()
+                        } finally {
+                            runCatching { ndef.close() }
+                        }
+                    }
+                    publish(result)
+                    // A wrong or unreadable band must leave the read-only reader armed.
+                    if (result is BandWrite.Verify) claimed.set(false)
+                    return@enableReaderMode
+                }
+
                 writingBand = true
                 try {
-                    bindAndWriteWristbandTag(
-                        tag, baseUrl, passId, guardianOverride, session, faceTemplate,
-                        onBoundAndWritten = { if (session == readerSession) onBoundAndWritten(it) },
-                        onError = { if (session == readerSession) onError(it) }
+                    val result = bindAndWriteWristbandTag(
+                        tag, baseUrl, passId, guardianOverride, session, faceTemplate, ::publish
                     )
+                    publish(result)
                 } finally {
                     mainHandler.post { writingBand = false }
                 }
             }, flags, null)
             registered = true
         } catch (_: RuntimeException) {
-            onError("Cannot start the wristband writer. Check NFC settings.")
+            unavailable()
         }
     }
 
@@ -306,84 +331,71 @@ class FestivalNfcController(private val activity: ComponentActivity) {
         guardianOverride: Boolean,
         session: Int,
         faceTemplate: ByteArray?,
-        onBoundAndWritten: (BindResult) -> Unit,
-        onError: (String) -> Unit
-    ) {
-        val uidHex = tag.bandUid()
+        publish: (BandWrite) -> Unit
+    ): BandWrite {
+        val uid = tag.bandUid()
         val ndef = Ndef.get(tag)
-        val formatable = if (ndef == null) NdefFormatable.get(tag) else null
-
-        if (uidHex.isBlank() || IsoDep.get(tag) != null || (ndef == null && formatable == null)) {
-            postError(onError, "Tag ($uidHex) does not support NDEF (expected NTAG215).")
-            return
+        val formatter = if (ndef == null) NdefFormatable.get(tag) else null
+        if (uid.isBlank() || IsoDep.get(tag) != null || (ndef == null && formatter == null)) {
+            return BandWrite.Stopped("Use a blank NTAG215 wristband. Remove any ID or payment card.")
         }
 
+        var requested = false
         try {
             if (ndef != null) {
                 ndef.connect()
-                if (!ndef.isWritable) {
-                    postError(onError, "Wristband tag ($uidHex) is read-only.")
-                    return
+                if (!ndef.isWritable) return BandWrite.Stopped("This band is read-only. Use a writable band.")
+                if (ndef.ndefMessage?.records?.any { it.tnf != android.nfc.NdefRecord.TNF_EMPTY } == true) {
+                    return BandWrite.Stopped("This band already contains data. Inspect it or use a blank band.")
                 }
-            } else if (formatable != null) {
-                formatable.connect()
+            } else {
+                if (faceTemplate != null) {
+                    return BandWrite.Stopped("Face enrollment needs a formatted NTAG215 or larger.")
+                }
+                requireNotNull(formatter).connect()
             }
-
-            if (ndef != null && ndef.ndefMessage?.records?.any { it.tnf != android.nfc.NdefRecord.TNF_EMPTY } == true) {
-                postError(onError, "This band already contains data. Inspect it in Repair or use a blank band.")
-                return
-            }
-            if (faceTemplate != null && ndef == null) {
-                postError(onError, "For face enrollment use a formatted NTAG215 or larger.")
-                return
-            }
-            if (session != readerSession) return
-            val bindResult = GateApiClient.bindWristbandBlocking(
+            if (session != readerSession) return BandWrite.Ready
+            publish(BandWrite.Linking)
+            requested = true
+            val binding = GateApiClient.bindWristbandBlocking(
                 faceTemplate = faceTemplate,
                 capacity = ndef?.maxSize ?: 48, // Conservative limit before first format.
                 baseUrl = baseUrl,
                 passId = passId,
-                wristbandUid = uidHex,
+                wristbandUid = uid,
                 guardianOverride = guardianOverride
             )
-
-            if (!bindResult.ok) {
-                postError(onError, "Bind rejected for $uidHex: ${bindResult.message}")
-                return
+            if (!binding.ok) {
+                return if (binding.rejected) BandWrite.Stopped(binding.message)
+                else BandWrite.Stopped("The server didn’t confirm the link. Inspect this band or check the dashboard before trying again.", false)
             }
-
-            if (session != readerSession) return
-            val raw = bindResult.rawBand(uidHex, passId)
+            val raw = binding.rawBand(uid, passId)
             if ((raw.face != null) != (faceTemplate != null)) {
-                postError(onError, "Face record not confirmed. Inspect this band before continuing.")
-                return
+                return BandWrite.Stopped("The server linked this band but the face record could not be confirmed.", false)
             }
-            val ndefMessage = ro.hackstage.band.rawMessage(raw.encode(uidHex))
+            val message = ro.hackstage.band.rawMessage(raw.encode(uid))
+            if (ndef != null && ndef.maxSize < message.byteArrayLength) {
+                return BandWrite.Stopped("The ticket is linked but this band is too small. Ask the desk for help.", false)
+            }
 
-            if (ndef != null) {
-                if (ndef.maxSize < ndefMessage.toByteArray().size) {
-                    postError(onError, "Wristband tag ($uidHex) capacity too small.")
-                    return
-                }
-                ndef.writeNdefMessage(ndefMessage)
-                if (ndef.ndefMessage != ndefMessage) {
-                    postError(onError, "Write could not be verified. Inspect the same band to repair it.")
-                    return
-                }
+            val band = PendingBand(binding, message.toByteArray())
+            if (session != readerSession) return BandWrite.Verify(band, BandWrite.Verify.Reason.Interrupted)
+            publish(BandWrite.Writing(band))
+            return if (ndef != null) {
+                band.writeOnce({ ndef.writeNdefMessage(message) }, { ndef.ndefMessage?.toByteArray() })
             } else {
-                formatable?.format(ndefMessage)
+                // Ndef becomes available only when Android discovers the formatted tag again.
+                band.writeOnce({ requireNotNull(formatter).format(message) }, read = null)
             }
-
-            val finalResult = bindResult.copy(nfcPayload = "", bytesWritten = ndefMessage.byteArrayLength)
-            mainHandler.post { onBoundAndWritten(finalResult) }
-        } catch (e: Exception) {
-            postError(
-                onError,
-                "Failed writing NDEF to $uidHex: ${e.localizedMessage ?: "Keep wristband steady against NFC antenna"}"
-            )
+        } catch (_: Exception) {
+            return if (requested) {
+                BandWrite.Stopped("The server may have linked this band. Check the same band before continuing.", false)
+            } else {
+                BandWrite.Stopped("Could not read the band. Lift it, then hold it against the phone again.")
+            }
         } finally {
             runCatching { ndef?.close() }
-            runCatching { formatable?.close() }
+            runCatching { formatter?.close() }
         }
     }
 

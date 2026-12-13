@@ -94,7 +94,8 @@ data class BindResult(
     val nfcPayload: String,
     val message: String,
     val bandDigest: String = "",
-    val bytesWritten: Int = 0
+    val bytesWritten: Int = 0,
+    val rejected: Boolean = false
 )
 
 data class RegisterTicketResult(
@@ -120,7 +121,7 @@ data class CheckInUiState(
     val ceiReadResult: CeiReadResult? = null,
     val validateResult: ValidateResult? = null,
     val guardianOverride: Boolean = false,
-    val bindResult: BindResult? = null,
+    val bandWrite: BandWrite = BandWrite.Ready,
     val isLoading: Boolean = false,
     val errorMessage: String? = null,
     val regCeiRef: String = "",
@@ -135,6 +136,8 @@ internal fun CheckInUiState.afterPhotoMatch(template: ByteArray? = null): CheckI
     if (state != CheckInState.PHOTO_REVIEW) return this
     return copy(
         state = CheckInState.BRACELET_WRITE,
+        bandWrite = BandWrite.Ready,
+        errorMessage = null,
         faceTemplate = template?.takeIf { it.size == 320 && canEnrollFace() },
         ceiReadResult = ceiReadResult?.copy(portrait = null)
     )

@@ -6,7 +6,7 @@ Only an explicit **Scan in** or **Scan out** on an active, checked-in ticket sen
 
 The response contains `ticket.pass_id`, `ticket.scans_in_today`, `ticket.scans_out_today` and the compatibility aggregate `ticket.scans_today`. Historical automatic counts remain in the aggregate only. The day follows Europe/Bucharest. Offline actions up to seven days old count on their original date. Future clock skew is limited to five minutes.
 
-WorkManager retries confirmed receipts for the configured server. The queue survives snapshot clearing. Undirected receipts from old versions stay separate. HTTP 404, 409 and 422 move a receipt to the rejected list. Open sync status and choose **Sincronizează acum** to retry rejected receipts.
+WorkManager retries confirmed receipts for the configured server. The queue survives snapshot clearing. Undirected receipts from old versions stay separate. HTTP 404, 409 and 422 move a receipt to the rejected list. Open sync status and choose **Sync now** to retry rejected receipts.
 
 ## Connect from another client
 
@@ -29,10 +29,10 @@ The health check returns `{"ok":true,"api_version":"2.1.0"}`. `GET /api/version`
 
 ## Change the server on the phone
 
-1. Open **Tools → Server settings** and edit **Adresă API**. A bare IP uses HTTP and port 8000. An explicit URL must include the port if it differs from the protocol default. Omit endpoint paths, credentials and query parameters.
-2. Tap **Testează conexiunea**. This sends `GET /health` and `GET /api/version` to the edited address and checks server/gateway compatibility.
-3. Tap **Salvează** to persist the address. Testing alone does not save it. **Adresă implicită** restores the default in the editor.
-4. In **Wristband scanner**, open **Cod manual**, enter `PASS-0001` and tap **Verifică** to test without an NFC tag.
+1. Open **Tools → Server settings** and edit **Server address**. A bare IP uses HTTP and port 8000. An explicit URL must include the port if it differs from the protocol default. Omit endpoint paths, credentials and query parameters.
+2. Tap **Test connection**. This sends `GET /health` and `GET /api/version` to the edited address and checks server/gateway compatibility.
+3. Tap **Save** to persist the address. Testing alone does not save it. **Use default address** restores the default in the editor.
+4. In **Scan wristband**, open **Enter code**, enter `PASS-0001` and tap **Check ticket** to test without an NFC tag.
 
 The saved address in Android SharedPreferences (file `scanner`, key `server`) takes precedence over `DEFAULT_SERVER`. Changing the code default does not replace a saved address.
 
@@ -50,7 +50,7 @@ Request `GET /api/tickets?since=0` for the first snapshot. Pass the returned opa
 
 [TicketCache.kt](app/src/main/java/com/example/scannermemelc/TicketCache.kt) indexes the merged ticket snapshot by pass ID, ticket code, CEI reference and physical wristband UID. The v2 snapshot also stores the server’s `band_digest` on band entries. RAW scans must match the hardware UID, pass and signed prefix digest. Older snapshots still serve legacy reads while a missing or stale digest causes a live lookup. The app stores lookup keys, display fields and decisions in a compressed ZIP file under the private Android no-backup directory. Each lookup reads the compressed bucket for the requested key. A temporary file replaces the previous snapshot only after a complete refresh. The snapshot survives app restarts and is ignored if the configured server differs from the one in the file. Compression does not provide encryption.
 
-Open **Tools → Ticket cache & sync** from check-in or scanning and select **Șterge cache-ul de bilete** to delete the local snapshot after confirmation. This leaves the server and settings untouched. Direct server lookups stay available. Automatic downloads pause until **Reia sincronizarea**, a server change or app restart.
+Open **Tools → Ticket cache & sync** from check-in or scanning and select **Clear ticket cache** to delete the local snapshot after confirmation. This leaves the server and settings untouched. Direct server lookups stay available. Automatic downloads pause until **Resume sync**, a server change or app restart.
 
 The scanner checks GET /health roughly every five seconds while visible. If the default route fails, it probes the same HTTPS host through available Wi-Fi and Ethernet interfaces. A successful alternative carries scanner traffic until it fails or disconnects. A separate task refreshes tickets on foreground entry, Wi-Fi or Ethernet availability, server recovery and every 60 seconds. Scheduled downloads yield to an active lookup. A cache miss immediately contacts the server even when health is unknown or offline and a download is running. Transient network or server failures trigger up to three automatic retries of that scan. Reconnection can wake a waiting retry immediately. A definitive denial or 404 is not retried. This also covers a phone hosting a hotspot. A failed refresh retains the last complete snapshot and retries after 15 seconds. Refunds or new check-ins may be missing until the next successful refresh.
 
@@ -89,7 +89,7 @@ Evaluate `needs_guardian` first. If true, show the guardian warning. Otherwise `
 
 The response fields are at the JSON root. Check that `wristband_uid` matches the physical UID case-insensitively. Show green only when both `state == "ACTIVE"` and `status == "CHECKED_IN"`. A UID mismatch is an invalid response.
 
-Both flows map `full_name` to **Nume**, `pass_id` to **ID**, and `tier` to **Bilet**. Scanners fetch the thumbnail with `GET /api/tickets/{pass_id}/photo` over HTTPS without credentials. A 404 means no photo. A 403 can indicate an outdated gate service, a disallowed network or a non-HTTPS request. The read-only `POST /api/tickets/portrait-status` accepts `cei_ref` and returns `has_thumbnail`. Older gateways use the flag in the ticket snapshot. A CEI reference is a lookup key and must not be presented as a CNP.
+Both flows show the guest’s name (`full_name`), pass ID (`pass_id`) and ticket type (`tier`). Scanners fetch the thumbnail with `GET /api/tickets/{pass_id}/photo` over HTTPS without credentials. A 404 means no photo. A 403 can indicate an outdated gate service, a disallowed network or a non-HTTPS request. The read-only `POST /api/tickets/portrait-status` accepts `cei_ref` and returns `has_thumbnail`. Older gateways use the flag in the ticket snapshot. A CEI reference is a lookup key and must not be presented as a CNP.
 
 ## Seeded test cases
 
@@ -140,7 +140,8 @@ Gate and QuestsApp compile [the same codec](shared/RawBand.kt). The **last** NDE
 
 ## Issue and verify
 
-- POST `/api/band/raw-bind` with `format` 2, `capacity` equal to Android Ndef.maxSize, `pass_id`, `wristband_uid`, `device_id` and `guardian_override`. The API rolls back on insufficient capacity. The response includes `format`, `band_digest`, `ndef_bytes` and `nfc_payload`. Decode Base64 once before writing. The top-level UID confirms which tag was bound.
+- POST `/api/band/raw-bind` with `format` 2, `capacity` equal to Android Ndef.maxSize, `pass_id`, `wristband_uid`, `device_id` and `guardian_override`. The API rolls back on insufficient capacity. The response includes `format`, `band_digest`, `ndef_bytes` and `nfc_payload`. Decode Base64 once before writing. The top-level UID confirms which tag was bound. For an unformatted band, Gate sends a conservative 48-byte capacity and does not enroll a face.
+- A successful bind confirms the server record. Gate also requires a live read of the complete expected NDEF message. After first formatting or an uncertain write, the next tap checks the original physical UID and ticket bytes locally. This tap makes no bind request, writes no data and records no scan.
 - POST `/api/band/raw-face-bind` over HTTPS adds `model` and Base64 `face_int5` to the binding fields. Use the model advertised by validation. Pack signed five-bit values LSB first after scaling to ±15.
 - POST `/api/band/face-verify` with `model`, `pass_id`, physical `wristband_uid`, Base64 encrypted `face_record` from the card and packed camera `probe`. The result includes `similar`, cosine `similarity` and `threshold`. A 409 indicates stale or invalid data. Verification does not count a scan.
 - New paths keep old servers from accidentally accepting a bind. The old binding and repair URLs require the v2 fields too. Deploy both services and both apps together. The server can restore a signed ticket and any previously enrolled face after an interrupted write.

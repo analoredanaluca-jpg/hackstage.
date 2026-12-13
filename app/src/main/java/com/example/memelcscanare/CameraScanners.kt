@@ -58,10 +58,6 @@ fun QrCodeScannerView(
         modifier = modifier.fillMaxSize(),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Text(
-            text = "Scan Ticket QR Code",
-            style = MaterialTheme.typography.titleMedium
-        )
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -113,7 +109,7 @@ fun MrzScannerView(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Text(
-            text = "Scan ID or passport MRZ",
+            text = "Find the printed lines marked with << on the ID or passport.",
             style = MaterialTheme.typography.titleMedium
         )
         Box(
@@ -137,7 +133,7 @@ fun MrzScannerView(
                     .padding(12.dp)
             ) {
                 Text(
-                    text = "Align the 2 or 3 MRZ lines inside the frame",
+                    text = "Fit all 2 or 3 lines inside the frame",
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                     style = MaterialTheme.typography.bodySmall
                 )

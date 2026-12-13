@@ -1,21 +1,23 @@
 ﻿# Festival ticket scanner
 
-Open the repository root in Android Studio. Check-in is the home screen. Choose **Wristband scanner** to enter scanner mode. Android Back returns to check-in. Both screens share one API URL. Reading a wristband or looking up a ticket only displays details. For an active wristband, check the guest and choose **Scan in** or **Scan out** once. Choose **Bilet următor** to skip. Offline confirmations sync later. Tap the sync label for details. The scanner leaves the NFC payload unchanged. The scanner checks a compressed local cache first and queries the API on a miss.
+Open the repository root in Android Studio. Check-in is the home screen. Choose **Scan wristband** to enter scanner mode. Android Back returns to check-in. Both screens share one API URL. Reading a wristband or looking up a ticket only displays details. For an active wristband, check the guest and choose **Scan in** or **Scan out** once. Choose **Skip guest** to move on without recording a direction. Offline confirmations sync later. Tap the sync label for details. The scanner leaves the NFC payload unchanged. The scanner checks a compressed local cache first and queries the API on a miss.
 
 ## Gate controls
 
-- **Scan ID** starts check-in. **Check a document manually** is beside it for visual checks.
+This guide uses the English labels. The scanner uses Romanian labels on phones set to Romanian.
+
+- **Scan ID** starts check-in. **Enter ID manually** is below it for visual checks.
 - **Ticket lookup** filters the prechecked guest list by name, code, pass ID or CEI reference. Tap a matching guest or enter an identifier and choose **Check code** to query the server directly.
-- **Wristband scanner** handles entry, exit, **Cod manual** and **Brand scans**. On a device without NFC, use **Cod manual**. If NFC is switched off, **Setări NFC** opens device settings.
+- **Scan wristband** handles entry, exit, **Enter code** and **Brand scans**. On a device without NFC, use **Enter code**. If NFC is switched off, **Open NFC settings** opens device settings.
 - **Tools** opens **Developer tools** from check-in or scanning. Choose **Server settings**, **Ticket cache & sync** or **Repair wristband**. The check-in menu also has **Quick Test MRZ**. Back returns to the screen you came from. After leaving Tools, restart NFC explicitly.
-- **Ticket cache & sync** shows saved tickets, last sync, pending scans and rejected receipts. Clearing the cache requires confirmation. Use **Reia sincronizarea** to restart downloads. The scanner’s sync label is a shortcut to status and retry without cache deletion.
+- **Ticket cache & sync** shows saved tickets, last sync, pending scans and rejected receipts. Clearing the cache requires confirmation. Use **Resume sync** to restart downloads. The scanner’s sync label is a shortcut to status and retry without cache deletion.
 
 ## Run
 
 1. Install Android SDK 37 and use the included Gradle wrapper. The minimum device API level is 24.
-2. Run the debug build on an Android device. Use **Cod manual** for testing without NFC hardware.
+2. Run the debug build on an Android device. Use **Enter code** for testing without NFC hardware.
 3. Open **Tools → Server settings**, set the festival API address, test the connection, and save. Use a trusted network for the debug HTTP endpoint. The release build expects HTTPS.
-4. Confirm the local ticket count before going offline. The cache survives restarts. Pending counts retry through WorkManager after leaving the scanner. Android may defer background jobs. Reopen the scanner for immediate recovery and check pending counts before clearing the snapshot at the end of the event. Check the last sync time and use **Sincronizează acum** to refresh and retry rejected receipts. Clearing the snapshot does not discard unsent receipts. Offline decisions can be stale and cannot confirm newly blocked or refunded tickets.
+4. Confirm the local ticket count before going offline. The cache survives restarts. Pending counts retry through WorkManager after leaving the scanner. Android may defer background jobs. Reopen the scanner for immediate recovery and check pending counts before clearing the snapshot at the end of the event. Check the last sync time and use **Sync now** to refresh and retry rejected receipts. Clearing the snapshot does not discard unsent receipts. Offline decisions can be stale and cannot confirm newly blocked or refunded tickets.
 
 From this directory on Windows, run ` .\gradlew.bat assembleDebug testDebugUnitTest`. On macOS or Linux, run `./gradlew assembleDebug testDebugUnitTest`.
 
@@ -27,9 +29,16 @@ Update **both** Gate and QuestsApp before rewriting profiles. Older readers reje
 
 With both apps closed, tap a phone to the band. The saved HTTPS link takes priority. With medical info only, the first record is readable offline as NFC text. Phones without a text handler may require an NFC reader app. Anyone nearby can read public fields. Medical details are never added to the URL.
 
+## Issue a wristband
+
+1. After checking the guest’s identity, choose **Match confirmed · Issue wristband**. Hold one blank band still during linking and writing. A formatted band can usually be verified in the same tap.
+2. On **Tap the same band to verify**, lift the band away from the antenna, then tap it again. This is normal on the first write to an unformatted band. It can also happen if contact breaks. The phone checks the physical band ID and reads the full ticket without writing or binding again.
+3. Hand the band to the guest only after **Wristband verified**. A different band leaves verification open. If the original band remains unreadable or shows a mismatch, use **Inspect or repair wristband** and return to check-in to verify the same band.
+4. If the app closes or the server response is lost, check the dashboard and inspect the original band before issuing another. The server may have completed check-in even when the phone could not verify the write.
+
 ## NFC standby and wristband repair
 
-The gate ignores NFC on its home screen, in settings, during manual entry and while displaying a scan result. Opening the wristband scanner enables one scan for 30 seconds. Tap **Pauză NFC** to stop early. Lift the band and tap **Bilet următor** or **Scanează brățara** to arm it again. Each brand stamp also needs explicit confirmation.
+The gate ignores NFC on its home screen, in settings, during manual entry and while displaying a scan result. Opening the wristband scanner enables one scan for 30 seconds. Tap **Pause scanning** to stop early. Lift the band and tap **Next guest** or **Start scanning** to arm it again. Each brand stamp also needs explicit confirmation.
 
 1. Choose **Tools → Repair wristband → Inspect**. A damaged read or interrupted write also offers a direct shortcut. Hold one band still. Inspection reports the UID, NDEF support, capacity and ticket structure where available. It does not check the guest in or increment the scan count.
 2. Verify the pass shown against the dashboard. Lift the band, select **Confirm repair** and tap the same band again. Review the byte count, visits, extra fields and face status. The app checks the binding and original data again before writing and verifying. It can recover a damaged signature if the restored bytes validate the original checksum. Conflicting tickets, uncertain data or insufficient storage stop the write. Repair can restore an enrolled face but cannot create one from a thumbnail.
@@ -54,9 +63,9 @@ python tools/prepare_face_models.py --non-commercial-research
 
 The script checks the archive SHA-256 and extracts SCRFD and ArcFace R50 into the ignored `app/face-models/` directory. Release builds exclude these models. Install the updated [API and gateway](database/README.md) together on a trusted isolated network.
 
-1. Read the electronic ID and compare the person with the displayed portrait. With the guest’s consent, select **Match confirmed · Enroll face with consent**. The app uses the chip photo when available, otherwise the saved ticket thumbnail after a matching chip read. The ordinary **Continue** action skips enrollment.
-2. Hold a formatted, writable NTAG215 or larger still until verified. If contact breaks after binding, inspect and repair that same band.
-3. Scan the enrolled band, choose **Verifică fața** and frame one consenting guest in the rear camera. The camera compares automatically as soon as it detects one face. It stops after one comparison or 30 seconds without a usable frame. The phone sends a quantized vector over HTTPS and discards the frame. The comparison requires the server. It provides no liveness detection. Always review the ID manually.
+1. Read the electronic ID and compare the person with the displayed portrait. With the guest’s consent, select **Match confirmed · Enroll face with consent**. The app uses the chip photo when available, otherwise the saved ticket thumbnail after a matching chip read. The ordinary **Match confirmed · Issue wristband** action skips enrollment.
+2. Hold a formatted, writable NTAG215 or larger still until verified. If prompted, lift and re-tap that same band to verify it.
+3. Scan the enrolled band, choose **Check face** and frame one consenting guest in the rear camera. The camera compares automatically as soon as it detects one face. It stops after one comparison or 30 seconds without a usable frame. The phone sends a quantized vector over HTTPS and discards the frame. The comparison requires the server. It provides no liveness detection. Always review the ID manually.
 
 For emulator tests, place two different synthetic portraits at `app/face-test-assets/sample1.jpg` and `sample2.jpg`. Use the `faceFixture=true` instrumentation argument only with a fresh seeded test gateway at `https://127.0.0.1:18443`. This binds PASS-0001. Use `emptyCamera=true` only with an empty emulated camera and camera permission granted.
 
@@ -68,7 +77,7 @@ The default endpoint is `https://hackstage-gate.local:8443`. If Android cannot r
 python -c "from gate_proxy import configure_android, Path; configure_android('hackstage-gate.local', Path('gate-public.pem'))"
 ```
 
-Open **Tools → Server settings**, confirm the HTTPS address and tap **Salvează**. The app does not send a photo key. Deploy the updated API and HTTPS gateway together. An older gateway may reject photo requests even when its health check succeeds. Release builds use platform trust.
+Open **Tools → Server settings**, confirm the HTTPS address and tap **Save**. The app does not send a photo key. Deploy the updated API and HTTPS gateway together. An older gateway may reject photo requests even when its health check succeeds. Release builds use platform trust.
 
 See [API_HANDOFF.md](API_HANDOFF.md) for request examples, cache behavior, error codes, and seeded test cases.
 

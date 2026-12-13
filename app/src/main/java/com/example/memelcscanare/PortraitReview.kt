@@ -181,8 +181,9 @@ internal fun PortraitReview(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         if (review) {
-            Text("Check attendee photo", style = MaterialTheme.typography.titleLarge)
-            Text(ticket?.fullName?.ifBlank { null } ?: state.ceiReadResult?.fullName.orEmpty())
+            Text(ticket?.fullName?.ifBlank { null } ?: state.ceiReadResult?.fullName.orEmpty(),
+                style = MaterialTheme.typography.titleLarge)
+            if (ticket != null) Text("${ticket.passId} · ${ticket.tier}", style = MaterialTheme.typography.bodyMedium)
             ticket?.scansToday?.let { Text("Scans today · $it", color = MaterialTheme.colorScheme.primary) }
         }
         val result = photos
@@ -205,7 +206,7 @@ internal fun PortraitReview(
                         if (cameraGranted) capturing = true else requestCamera()
                     }) { Text(if (cameraGranted) "Capture ID portrait" else "Allow camera for ID portrait") }
                 }
-                Text("Compare the attendee with the original ID and the available photo before issuing a wristband.")
+                Text("Compare the guest with the original ID and any photo shown. If they match, continue to the wristband step.")
                 if (state.canEnrollFace() && image != null && available) {
                     val source = if (result.chip != null) "ID chip" else "saved ticket photo"
                     Text("Optional research demo · Use the $source only with the guest’s consent. " +
@@ -236,7 +237,7 @@ internal fun PortraitReview(
                     Text("Face enrollment needs the updated gate server.", style = MaterialTheme.typography.bodySmall)
                 }
                 Button(enabled = !busy, onClick = { onMatch(null) }, modifier = Modifier.fillMaxWidth()) {
-                    Text(if (result.failed) "Match confirmed · Continue without sync" else "Match confirmed · Continue")
+                    Text(if (result.failed) "Match confirmed · Continue without sync" else "Match confirmed · Issue wristband")
                 }
             }
         }

@@ -57,7 +57,7 @@ class MainActivity : ComponentActivity() {
         val wasWritingBand = nfcController.writingBand
         nfcController.release()
         if (viewModel.uiState.value.state == CheckInState.BRACELET_WRITE && wasWritingBand) {
-            viewModel.onNfcWriteError("Session paused. Inspect the band before trying again.")
+            viewModel.pauseBandWrite()
         }
         super.onPause()
     }
@@ -136,8 +136,9 @@ class MainActivity : ComponentActivity() {
                     mutableStateOf(ChipAttempt.FIRST)
                 }
                 val focused = androidx.compose.ui.platform.LocalWindowInfo.current.isWindowFocused
+                val verification = uiState.bandWrite as? BandWrite.Verify
                 LaunchedEffect(
-                    focused, attempt, uiState.errorMessage,
+                    focused, attempt, uiState.errorMessage, verification?.band, uiState.bandWrite.paused,
                     uiState.state, uiState.mrzData, uiState.validateResult,
                     uiState.guardianOverride, uiState.apiBaseUrl, uiState.scannedQuery,
                     nfcRetryTrigger
@@ -179,12 +180,8 @@ class MainActivity : ComponentActivity() {
                                     baseUrl = uiState.apiBaseUrl,
                                     passId = passId,
                                     guardianOverride = uiState.guardianOverride,
-                                    onBoundAndWritten = { bindResult ->
-                                        viewModel.onWristbandBoundAndWritten(bindResult)
-                                    },
-                                    onError = { err ->
-                                        viewModel.onNfcWriteError(err)
-                                    }
+                                    verification = verification,
+                                    onUpdate = viewModel::onBandWriteUpdate
                                 )
                             }
 
@@ -195,7 +192,7 @@ class MainActivity : ComponentActivity() {
                     }
 
                     if (!focused || attempt == ChipAttempt.PAUSED ||
-                        (uiState.state == CheckInState.BRACELET_WRITE && uiState.errorMessage != null) ||
+                        (uiState.state == CheckInState.BRACELET_WRITE && uiState.bandWrite.paused) ||
                         (uiState.state != CheckInState.ID_CHIP_READ &&
                             uiState.state != CheckInState.BRACELET_WRITE)
                     ) return@LaunchedEffect
@@ -213,6 +210,7 @@ class MainActivity : ComponentActivity() {
                             startReader()
                             awaitCancellation()
                         } finally {
+                            if (nfcController.writingBand) viewModel.pauseBandWrite()
                             nfcController.standby()
                         }
                     }
@@ -250,7 +248,7 @@ class MainActivity : ComponentActivity() {
                             startActivity(com.example.scannermemelc.MainActivity.cacheIntent(this))
                         },
                         onRepair = {
-                            viewModel.resetToIdle()
+                            if (uiState.bandWrite !is BandWrite.Verify) viewModel.resetToIdle()
                             startActivity(Intent(this, BandRepairActivity::class.java))
                         },
                         onOpenScanner = {

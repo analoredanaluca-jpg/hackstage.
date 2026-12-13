@@ -108,7 +108,7 @@ class CheckInViewModel : ViewModel() {
                 ceiReadResult = null,
                 validateResult = null,
                 guardianOverride = false,
-                bindResult = null,
+                bandWrite = BandWrite.Ready,
                 errorMessage = null
             )
         }
@@ -125,7 +125,7 @@ class CheckInViewModel : ViewModel() {
                 ceiReadResult = null,
                 validateResult = null,
                 guardianOverride = false,
-                bindResult = null,
+                bandWrite = BandWrite.Ready,
                 errorMessage = null
             )
         }
@@ -432,32 +432,40 @@ class CheckInViewModel : ViewModel() {
         _uiState.update { it.afterPhotoMatch(template) }
     }
 
-    fun onWristbandBoundAndWritten(bindResult: BindResult) {
+    fun onBandWriteUpdate(step: BandWrite) {
         if (_uiState.value.state != CheckInState.BRACELET_WRITE) return
-        _uiState.update {
-            it.copy(
-                state = CheckInState.BOUND_CONFIRMATION,
-                faceTemplate = null,
-                bindResult = bindResult,
-                isLoading = false,
-                errorMessage = if (bindResult.ok) null else bindResult.message
-            )
-        }
-        if (bindResult.ok) {
+        if (step is BandWrite.Verified) {
+            _uiState.update {
+                it.copy(
+                    state = CheckInState.BOUND_CONFIRMATION,
+                    bandWrite = step,
+                    faceTemplate = null,
+                    isLoading = false,
+                    errorMessage = null
+                )
+            }
             autoResetJob?.cancel()
             autoResetJob = viewModelScope.launch {
                 delay(6000)
                 resetToIdle()
             }
+        } else {
+            _uiState.update { it.copy(bandWrite = step) }
+        }
+    }
+
+    fun pauseBandWrite() {
+        _uiState.update { current ->
+            if (current.state != CheckInState.BRACELET_WRITE) return@update current
+            current.copy(bandWrite = current.bandWrite.interrupted())
         }
     }
 
     fun retryBandWrite() {
-        _uiState.update { if (it.state == CheckInState.BRACELET_WRITE) it.copy(errorMessage = null) else it }
-    }
-
-    fun onNfcWriteError(error: String) {
-        _uiState.update { it.copy(errorMessage = error) }
+        _uiState.update { current ->
+            if (current.state != CheckInState.BRACELET_WRITE) return@update current
+            current.copy(bandWrite = current.bandWrite.retry())
+        }
     }
 
     fun startRegisterTicket() {

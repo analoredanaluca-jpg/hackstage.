@@ -1,6 +1,8 @@
 package com.example.memelcscanare
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -21,9 +23,12 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Badge
-import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Wifi
+import androidx.compose.material.icons.filled.WifiOff
+import androidx.compose.material3.Surface
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Nfc
+import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
@@ -123,72 +128,37 @@ fun CheckInScreen(
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text("Hackstage Gate", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                    val mismatch = uiState.serverVersion?.isCompatible == false
-                    Text(
-                        if (!hasLocalNetworkPermission) "Local network access off" else when (uiState.apiHealthy) {
-                            true -> when {
-                                mismatch -> "Version mismatch"
-                                !uiState.apiBaseUrl.startsWith("https://") -> "Online · Photos require HTTPS"
-                                else -> "Online"
-                            }
-                            false -> "Offline · Check connection"
-                            null -> "Connecting…"
-                        },
-                        style = MaterialTheme.typography.labelMedium,
-                        color = when {
-                            mismatch || uiState.apiHealthy == false -> MaterialTheme.colorScheme.error
-                            uiState.apiHealthy == true -> ScanGreen
-                            else -> MaterialTheme.colorScheme.onSurfaceVariant
-                        }
-                    )
                 }
                 ToolsButton { tools = true }
             }
         } else {
-            GateHeader(if (tools) "Quick Test MRZ" else "Guest check-in", onBack = onBack)
-        }
-        if (home && hasLocalNetworkPermission &&
-            (uiState.apiHealthy == false || uiState.serverVersion?.isCompatible == false)
-        ) {
-            Card(
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
-                shape = MaterialTheme.shapes.large,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier.padding(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Icon(Icons.Default.Warning, null, tint = MaterialTheme.colorScheme.onErrorContainer)
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            if (uiState.apiHealthy == false) "Check-in needs a connection. The scanner can use saved tickets."
-                            else uiState.serverVersion?.detail.orEmpty(),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onErrorContainer
-                        )
-                    }
-                    androidx.compose.material3.TextButton(onClick = onCheckHealth) { Text("Retry") }
-                }
+            val title = when (uiState.state) {
+                CheckInState.ID_MRZ_SCAN -> "Scan ID"
+                CheckInState.ID_CHIP_READ -> if (tools) "Quick Test MRZ" else "Read ID chip"
+                CheckInState.DOCUMENT_CHECK -> "Check document"
+                CheckInState.MANUAL_LOOKUP -> "Ticket lookup"
+                CheckInState.TICKET_QR_SCAN -> "Scan ticket"
+                CheckInState.REGISTER_TICKET -> "Register guest"
+                CheckInState.DB_CHECK -> "Ticket status"
+                CheckInState.PHOTO_REVIEW -> "Confirm identity"
+                CheckInState.BRACELET_WRITE -> "Issue wristband"
+                CheckInState.BOUND_CONFIRMATION -> "Check-in complete"
+                CheckInState.IDLE -> "Guest check-in"
             }
+            GateHeader(title, enabled = !uiState.bandWrite.busy, onBack = onBack)
         }
-        if (!hasLocalNetworkPermission) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "Allow local network access to reach the gate server.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.weight(1f)
-                )
-                Spacer(modifier = Modifier.size(8.dp))
-                OutlinedButton(onClick = onRequestLocalNetworkPermission) {
-                    Text("Allow LAN")
-                }
+        if (home) {
+            GateConnection(
+                state = uiState,
+                allowed = hasLocalNetworkPermission,
+                onAllow = onRequestLocalNetworkPermission,
+                onRetry = onCheckHealth
+            )
+        } else if (!hasLocalNetworkPermission && !uiState.bandWrite.busy &&
+            uiState.bandWrite !is BandWrite.Verify && uiState.state != CheckInState.BOUND_CONFIRMATION
+        ) {
+            OutlinedButton(onClick = onRequestLocalNetworkPermission, modifier = Modifier.fillMaxWidth()) {
+                Text("Allow local network access")
             }
         }
         when (uiState.state) {
@@ -304,60 +274,95 @@ fun CheckInScreen(
                 uiState, onPhotoMatch, onResetToIdle, hasCameraPermission, onRequestCameraPermission
             )
 
-            CheckInState.BRACELET_WRITE -> {
-                NfcWriteBandContent(
-                    enrollFace = uiState.faceTemplate != null,
-                    onRepair = onRepair,
-                    onRetry = onRetryNfc,
-                    validateResult = uiState.validateResult,
-                    guardianOverride = uiState.guardianOverride,
-                    errorMessage = uiState.errorMessage,
-                    onCancel = onResetToIdle
-                )
-            }
+            CheckInState.BRACELET_WRITE, CheckInState.BOUND_CONFIRMATION -> BandWriteContent(
+                state = uiState,
+                onRepair = onRepair,
+                onRetry = onRetryNfc,
+                onClose = onResetToIdle
+            )
+        }
+    }
+}
 
-            CheckInState.BOUND_CONFIRMATION -> {
-                BoundConfirmationContent(
-                    bindResult = uiState.bindResult,
-                    onNextGuest = onResetToIdle
-                )
+@Composable
+internal fun GateConnection(state: CheckInUiState, allowed: Boolean, onAllow: () -> Unit, onRetry: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val offline = !allowed || state.apiHealthy == false
+    val mismatch = state.serverVersion?.isCompatible == false
+    val message = when {
+        !allowed -> "Allow network access to check in guests."
+        offline -> "Offline. Only saved tickets are available."
+        mismatch -> requireNotNull(state.serverVersion).detail
+        state.apiHealthy == null -> "Connecting to server…"
+        !state.apiBaseUrl.startsWith("https://") -> "Online · Photos require HTTPS"
+        else -> "Connected to gate server"
+    }
+    val tint = when {
+        offline || mismatch -> colors.onErrorContainer
+        state.apiHealthy == true -> ScanGreen
+        else -> colors.onSurfaceVariant
+    }
+    Surface(
+        color = if (offline || mismatch) colors.errorContainer else colors.background,
+        shape = MaterialTheme.shapes.medium
+    ) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = if (offline || mismatch) 12.dp else 0.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Icon(if (offline) Icons.Default.WifiOff else Icons.Default.Wifi, null, tint = tint)
+            Text(message, Modifier.weight(1f), color = tint, style = MaterialTheme.typography.labelLarge)
+            if (offline || mismatch) {
+                Button(onClick = if (allowed) onRetry else onAllow) { Text(if (allowed) "Retry" else "Allow") }
             }
         }
     }
 }
 
 @Composable
-private fun IdleContent(
+internal fun IdleContent(
     onStartIdMrzScan: () -> Unit,
     onStartManualLookup: () -> Unit,
     onOpenScanner: () -> Unit,
     onStartDocumentCheck: () -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
-    Card(
-        colors = CardDefaults.cardColors(containerColor = colors.primaryContainer),
-        shape = MaterialTheme.shapes.extraLarge
-    ) {
-        Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("Guest check-in", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-            Text("Start with the guest’s ID. Scan the ticket QR only when prompted.",
-                style = MaterialTheme.typography.bodyMedium)
+    val shape = RoundedCornerShape(20.dp)
+    Surface(shape = shape, border = BorderStroke(1.dp, colors.outlineVariant)) {
+        Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text("Check in a guest", style = MaterialTheme.typography.titleLarge)
+            Text("Start with their ID to issue a wristband.", color = colors.onSurfaceVariant)
             GateButton(onClick = onStartIdMrzScan, modifier = Modifier.fillMaxWidth()) {
                 Icon(Icons.Default.Badge, null)
                 Spacer(Modifier.size(10.dp))
                 Text("Scan ID", style = MaterialTheme.typography.titleMedium)
             }
-            OutlinedButton(onClick = onStartDocumentCheck, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                Icon(Icons.Default.Edit, null, Modifier.size(18.dp), tint = colors.onPrimaryContainer)
+            OutlinedButton(
+                onClick = onStartDocumentCheck, shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)
+            ) {
+                Icon(Icons.Default.Edit, null, Modifier.size(20.dp))
                 Spacer(Modifier.size(8.dp))
-                Text("Check a document manually", color = colors.onPrimaryContainer)
+                Text("Enter ID manually")
             }
         }
     }
-    GateAction(Icons.Default.Search, "Ticket lookup", "Find a guest by name, code or ID", onStartManualLookup)
-    Text("Entry & exit", style = MaterialTheme.typography.labelLarge, color = colors.primary,
-        modifier = Modifier.padding(top = 8.dp))
-    GateAction(Icons.Default.Nfc, "Wristband scanner", "Scan in, scan out or add a brand stamp", onOpenScanner)
+    Surface(shape = shape, border = BorderStroke(1.dp, colors.outlineVariant)) {
+        Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text("Entry and exit", style = MaterialTheme.typography.titleLarge)
+            Text("Check an existing wristband or add a brand stamp.", color = colors.onSurfaceVariant)
+            Button(
+                onClick = onOpenScanner, modifier = Modifier.fillMaxWidth().heightIn(min = 60.dp),
+                shape = RoundedCornerShape(16.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = colors.secondary, contentColor = colors.onSecondary)
+            ) {
+                Icon(Icons.Default.Nfc, null)
+                Spacer(Modifier.size(10.dp))
+                Text("Scan wristband", style = MaterialTheme.typography.titleMedium)
+            }
+        }
+    }
+    GateAction(Icons.Default.Search, "Ticket lookup", "Search by name, code or ID", onStartManualLookup)
 }
 
 @Composable
@@ -557,7 +562,7 @@ private fun ValidateContent(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             ContainedLoadingIndicator()
-            if (ceiReadResult != null) Text("ID check complete. You can lift the card.")
+            if (ceiReadResult?.chipRead == true) Text("ID read. You can lift the card.")
             Text("Checking ticket status…")
         }
         return
@@ -565,10 +570,12 @@ private fun ValidateContent(
 
     val ticket = validateResult?.ticket
     val needsGuardian = validateResult?.needsGuardian == true
+    val canRegister = validateResult?.canRegister == true
+    val color = if (canRegister) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.errorContainer
 
     Card(
         colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.errorContainer
+            containerColor = color
         ),
         modifier = Modifier.fillMaxWidth()
     ) {
@@ -578,20 +585,20 @@ private fun ValidateContent(
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(
-                    imageVector = Icons.Default.Warning,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onErrorContainer
+                    imageVector = if (canRegister) Icons.Default.QrCodeScanner else Icons.Default.Warning,
+                    contentDescription = null
                 )
                 Spacer(modifier = Modifier.size(8.dp))
                 Text(
                     text = when {
-                        needsGuardian -> "GUARDIAN ACTION REQUIRED"
-                        validateResult?.isHttpError == true -> "TICKET LOOKUP FAILED"
-                        else -> ticket?.status ?: "BLOCKED"
+                        canRegister -> "No matching ticket"
+                        needsGuardian -> "Guardian confirmation required"
+                        validateResult?.isHttpError == true -> "Couldn’t check the ticket"
+                        ticket?.wristbandUid != null -> "Wristband already linked"
+                        else -> ticket?.status ?: "Check-in unavailable"
                     },
                     style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onErrorContainer
+                    fontWeight = FontWeight.Bold
                 )
             }
             if (ticket != null) {
@@ -599,22 +606,19 @@ private fun ValidateContent(
                 Text(
                     text = "${ticket.fullName} • ${ticket.passId} (${ticket.tier}, ${ticket.ageBand})",
                     style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.Medium,
-                    color = MaterialTheme.colorScheme.onErrorContainer
+                    fontWeight = FontWeight.Medium
                 )
             }
             if (ceiReadResult != null) {
                 Text(
                     text = "ID: ${ceiReadResult.summary}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onErrorContainer
+                    style = MaterialTheme.typography.bodySmall
                 )
             }
             Text(
-                text = validateResult?.reason ?: errorMessage ?: "Guest cannot enter.",
-                color = MaterialTheme.colorScheme.onErrorContainer
+                text = validateResult?.reason ?: errorMessage ?: "Guest cannot enter."
             )
-            if (validateResult?.canRegister == true) {
+            if (canRegister) {
                 Button(onClick = onRegisterTicket, modifier = Modifier.fillMaxWidth()) {
                     Text("Scan ticket QR to add ID")
                 }
@@ -626,7 +630,7 @@ private fun ValidateContent(
                 OutlinedButton(onClick = onReturnToIdle, modifier = Modifier.weight(1f)) {
                     Text("Back to home")
                 }
-                if (validateResult?.isHttpError == true) {
+                if (!canRegister && validateResult?.isHttpError == true) {
                     Button(
                         onClick = onRetry,
                         modifier = Modifier.weight(1f)
@@ -651,113 +655,6 @@ private fun ValidateContent(
 }
 
 @Composable
-private fun NfcWriteBandContent(
-    enrollFace: Boolean,
-    onRepair: () -> Unit,
-    onRetry: () -> Unit,
-    validateResult: ValidateResult?,
-    guardianOverride: Boolean,
-    errorMessage: String?,
-    onCancel: () -> Unit
-) {
-    val ticket = validateResult?.ticket
-    val passId = ticket?.passId ?: ""
-    val ageCode = ticket?.ageCode ?: "A"
-    val tier = ticket?.tier ?: "GA"
-
-    Card(
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.primaryContainer
-        ),
-        modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
-    ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Default.Nfc, contentDescription = null)
-                Spacer(modifier = Modifier.size(8.dp))
-                Text(
-                    text = if (errorMessage == null) "Hold the NTAG215 wristband still" else "Writing paused",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
-                )
-            }
-            if (ticket != null) {
-                if (enrollFace) Text("Includes encrypted face template · Use a formatted NTAG215 or larger.")
-                Text("Guest: ${ticket.fullName} (${ticket.ageBand})")
-                Text("Pass ID: $passId • Age Code: $ageCode • Tier: $tier")
-                if (guardianOverride) {
-                    Text(
-                        text = "Guardian Co-Sign Override: ENABLED",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-                Text(
-                    text = "Keep the band against the phone until the write is verified.",
-                    style = MaterialTheme.typography.bodySmall
-                )
-            }
-            if (!errorMessage.isNullOrBlank()) {
-                Text(
-                    text = errorMessage,
-                    color = MaterialTheme.colorScheme.error,
-                    style = MaterialTheme.typography.bodySmall
-                )
-                Button(onClick = onRepair, modifier = Modifier.fillMaxWidth()) { Text("Inspect or repair wristband") }
-                OutlinedButton(onClick = onRetry, modifier = Modifier.fillMaxWidth()) { Text("Retry binding") }
-            }
-            OutlinedButton(onClick = onCancel, modifier = Modifier.fillMaxWidth()) {
-                Text("Cancel")
-            }
-        }
-    }
-}
-
-@Composable
-private fun BoundConfirmationContent(
-    bindResult: BindResult?,
-    onNextGuest: () -> Unit
-) {
-    Card(
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.secondaryContainer
-        ),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Default.CheckCircle, contentDescription = null)
-                Spacer(modifier = Modifier.size(8.dp))
-                Text(
-                    text = if (bindResult?.ok == true) "Wristband Bound & Written!" else "Bind Status",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
-                )
-            }
-            if (bindResult != null) {
-                Text("Pass ID: ${bindResult.passId}")
-                Text("Tag UID: ${bindResult.wristbandUid}", fontWeight = FontWeight.SemiBold)
-                Text("RAW v2 · ${bindResult.bytesWritten} bytes", style = MaterialTheme.typography.bodySmall)
-                Text(bindResult.message, style = MaterialTheme.typography.bodyMedium)
-            }
-            Button(
-                onClick = onNextGuest,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text("Next Attendee")
-            }
-        }
-    }
-}
-
-@Composable
 private fun RegisterTicketContent(
     uiState: CheckInUiState,
     onFormChange: (ceiRef: String, fullName: String, dob: String, tier: String, guardianVerified: Boolean) -> Unit,
@@ -771,7 +668,7 @@ private fun RegisterTicketContent(
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Text(
-            text = "Link ticket to document",
+            text = "Check the document details before linking this ticket. You’ll issue the wristband after the identity check.",
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.SemiBold
         )
@@ -844,7 +741,7 @@ private fun RegisterTicketContent(
                 enabled = !uiState.isLoading,
                 modifier = Modifier.weight(1f)
             ) {
-                Text(if (uiState.isLoading) "Registering..." else "Register & Bind")
+                Text(if (uiState.isLoading) "Registering…" else "Link ticket")
             }
         }
     }
@@ -888,8 +785,7 @@ private fun DocumentCheckContent(
         modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Text("Visual document check", style = MaterialTheme.typography.titleMedium)
-        Text("Compare the original document with the attendee. NFC verification is unavailable in this mode.")
+        Text("Compare the original document with the guest. This check skips the NFC chip.")
         DocumentKind.values().toList().chunked(2).forEach { kinds ->
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 kinds.forEach { kind ->

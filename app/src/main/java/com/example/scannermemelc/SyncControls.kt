@@ -36,16 +36,16 @@ internal fun SyncDetails(
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(syncLabel, style = MaterialTheme.typography.titleMedium)
         val time = lastSync?.let { DateFormat.getDateTimeInstance().format(Date(it)) } ?: "—"
-        Text("Ultima sincronizare · $time", style = MaterialTheme.typography.bodySmall)
-        Text("În așteptare: $pending · Respinse: $rejected",
+        Text(stringResource(R.string.sync_time, time), style = MaterialTheme.typography.bodySmall)
+        Text(stringResource(R.string.sync_queue, pending, rejected),
             color = if (rejected > 0) colors.error else colors.onSurface)
-        if (rejected > 0) Text("Sincronizează din nou pentru a retrimite scanările respinse.",
+        if (rejected > 0) Text(stringResource(R.string.sync_again),
             style = MaterialTheme.typography.bodySmall)
         HorizontalDivider(Modifier.padding(vertical = 4.dp))
-        Text("Gate v${GateAppVersion.appVersion} · Server necesar >= v${GateAppVersion.requiredServerVersion}",
+        Text("Gate v${GateAppVersion.appVersion} · " + stringResource(R.string.requires_server, GateAppVersion.requiredServerVersion),
             style = MaterialTheme.typography.bodySmall)
         Text(
-            version?.detail ?: "Versiune server: indisponibilă",
+            version?.detail ?: stringResource(R.string.unknown_version),
             style = MaterialTheme.typography.bodySmall,
             color = when {
                 version == null -> colors.onSurfaceVariant
@@ -92,11 +92,11 @@ internal fun CacheScreen(
             }
             if (clearFailed) Text(stringResource(R.string.clear_failed), color = colors.error)
             Button(onClick = onRefresh, enabled = !clearing && !refreshing, modifier = Modifier.fillMaxWidth()) {
-                Text(if (paused) "Retrimite scanările" else "Sincronizează acum")
+                Text(if (paused) stringResource(R.string.retry_scans) else stringResource(R.string.sync_now))
             }
             if (!paused) {
                 HorizontalDivider()
-                Text("Ștergerea cache-ului păstrează scanările netrimise și datele de pe server.",
+                Text(stringResource(R.string.cache_note),
                     style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
                 OutlinedButton(onClick = { confirmClear = true }, enabled = !clearing,
                     modifier = Modifier.fillMaxWidth()) {

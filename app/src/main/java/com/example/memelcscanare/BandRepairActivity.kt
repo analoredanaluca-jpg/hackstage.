@@ -82,13 +82,14 @@ class BandRepairActivity : ComponentActivity() {
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                     ToolColumn {
                         GateHeader("Repair wristband", enabled = !busy) { finish() }
-                        Text("Inspect the band first. You can review the pass before restoring it or upgrading to RAW v2.")
                         val result = report
                         val plan = result?.plan
+                        if (!waiting && !busy && result == null) {
+                            Text("Inspect the band first. Review the pass before restoring it or upgrading to RAW v2.")
+                        }
                         Card(shape = RoundedCornerShape(20.dp),
                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
                             Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                if (details.isNotBlank()) Text(details, style = MaterialTheme.typography.bodyMedium)
                                 if (busy || waiting) LinearProgressIndicator(Modifier.fillMaxWidth())
                                 Text(when {
                                     busy -> "Keep the band still against the phone…"
@@ -98,6 +99,9 @@ class BandRepairActivity : ComponentActivity() {
                                     result != null -> result.detail
                                     else -> "Inspection leaves the card and scan count unchanged."
                                 }, color = if (result?.verified == true) ScanGreen else MaterialTheme.colorScheme.onSurface)
+                                if (details.isNotBlank() && !waiting && !busy) {
+                                    Text(details, style = MaterialTheme.typography.bodySmall)
+                                }
                                 if (plan != null && !waiting && !busy) {
                                     Text("Pass ${plan.binding.passId}", style = MaterialTheme.typography.titleMedium)
                                     val used = plan.replacement.byteArrayLength
@@ -239,7 +243,7 @@ class BandRepairActivity : ComponentActivity() {
                 standby.enter()
                 if (clear && result.verified) {
                     details = "UID ${uid.ifEmpty { "unavailable" }}\nBlank NDEF · Cleared to 0"
-                } else if (approved != null && result.verified) {
+                } else if (approved != null) {
                     details = "UID $uid"
                 }
                 report = result

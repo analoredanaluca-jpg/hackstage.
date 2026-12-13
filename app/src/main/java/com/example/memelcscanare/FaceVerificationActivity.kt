@@ -23,6 +23,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.res.stringResource
+import com.example.scannermemelc.R
 import androidx.compose.ui.unit.dp
 import com.example.scannermemelc.ui.theme.ScannerMemelcTheme
 import com.example.scannermemelc.validServer
@@ -147,7 +150,7 @@ internal fun MatchMeter(match: FaceMatch) {
     fun label(value: Double) = String.format(java.util.Locale.ROOT, "%.2f", value)
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Similaritate facială", style = MaterialTheme.typography.titleMedium)
+            Text(stringResource(R.string.face_score), style = MaterialTheme.typography.titleMedium)
             Text(label(score), style = MaterialTheme.typography.headlineLarge, color = accent)
             Canvas(Modifier.fillMaxWidth().height(24.dp)) {
                 val pad = 7.dp.toPx()
@@ -160,10 +163,10 @@ internal fun MatchMeter(match: FaceMatch) {
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text("−1")
-                Text("Prag · ${label(threshold)}", style = MaterialTheme.typography.labelLarge)
+                Text(stringResource(R.string.score_threshold, label(threshold)), style = MaterialTheme.typography.labelLarge)
                 Text("+1")
             }
-            Text("Mai aproape de +1 înseamnă o asemănare mai mare.", style = MaterialTheme.typography.bodySmall)
+            Text(stringResource(R.string.score_guide), style = MaterialTheme.typography.bodySmall)
         }
     }
 }
@@ -176,6 +179,7 @@ private fun Verification(
     done: () -> Unit
 ) {
     val context = LocalContext.current
+    val resources = LocalResources.current
     var result by rememberSaveable { mutableStateOf<FaceMatch?>(null) }
     var failure by rememberSaveable { mutableStateOf("") }
     var comparing by rememberSaveable { mutableStateOf(false) }
@@ -185,23 +189,23 @@ private fun Verification(
         Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        Text("Verificare facială", style = MaterialTheme.typography.headlineSmall)
+        Text(resources.getString(R.string.face_title), style = MaterialTheme.typography.headlineSmall)
         when {
             result != null -> {
                 val match = requireNotNull(result)
-                Text(if (match.similar) "Fețe similare" else "Potrivire neconfirmată",
+                Text(if (match.similar) resources.getString(R.string.similar) else resources.getString(R.string.face_unconfirmed),
                     style = MaterialTheme.typography.titleLarge,
                     color = if (match.similar) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
                 MatchMeter(match)
-                Text("Rezultat orientativ. Nu verifică prezența fizică. Confirmă identitatea și vizual.")
+                Text(resources.getString(R.string.face_guide))
             }
             failure.isNotEmpty() -> Text(failure, color = MaterialTheme.colorScheme.error)
-            !granted -> Text("Verificarea necesită acces la cameră.")
+            !granted -> Text(resources.getString(R.string.need_camera))
             else -> {
                 val pending = remember { AtomicReference<CompletableDeferred<Bitmap>?>() }
-                var hint by remember { mutableStateOf("Se deschide camera…") }
+                var hint by remember { mutableStateOf(resources.getString(R.string.camera_opening)) }
                 if (!comparing) {
-                    CameraAnalysisPreview(onError = { failure = "Camera nu este disponibilă." }) { image ->
+                    CameraAnalysisPreview(onError = { failure = resources.getString(R.string.camera_failed) }) { image ->
                         val request = pending.getAndSet(null)
                         try {
                             if (request != null) request.complete(upright(image))
@@ -213,12 +217,12 @@ private fun Verification(
                     }
                 }
                 LinearProgressIndicator(Modifier.fillMaxWidth())
-                Text(if (comparing) "Se verifică…" else hint)
-                Text("Demo · Se trimite la server doar vectorul facial. Imaginea nu se salvează.",
+                Text(if (comparing) resources.getString(R.string.face_loading) else hint)
+                Text(resources.getString(R.string.face_data),
                     style = MaterialTheme.typography.bodySmall)
                 LaunchedEffect(Unit) {
                     if (comparing) {
-                        failure = "Verificarea a fost întreruptă."
+                        failure = resources.getString(R.string.face_interrupted)
                         return@LaunchedEffect
                     }
                     try {
@@ -230,15 +234,15 @@ private fun Verification(
                                 val image = frame.await()
                                 if (firstFrame) {
                                     firstFrame = false
-                                    hint = "Privește spre cameră. Verificarea începe automat."
+                                    hint = resources.getString(R.string.face_automatic)
                                 }
                                 withContext(Dispatchers.Default) { ArcFace.embed(context, image) }
                             }, onMiss = {
-                                hint = "Încadrează o singură față, în lumină bună."
+                                hint = resources.getString(R.string.face_frame)
                             })
                         }
                         if (probe == null) {
-                            failure = "Nu s-a detectat o singură față clară în 30 de secunde."
+                            failure = resources.getString(R.string.face_timeout)
                         } else {
                             comparing = true
                             val match = withContext(Dispatchers.IO) { check.compare(probe) }
@@ -248,7 +252,7 @@ private fun Verification(
                     } catch (e: CancellationException) {
                         throw e
                     } catch (_: Exception) {
-                        failure = "Verificare indisponibilă. Verifică serverul și brățara sau confirmă manual."
+                        failure = resources.getString(R.string.face_error)
                     } finally {
                         pending.getAndSet(null)?.cancel()
                     }
@@ -256,8 +260,8 @@ private fun Verification(
             }
         }
         if (failure.isNotEmpty() || result?.similar == false) {
-            OutlinedButton(onClick = { comparing = false; failure = ""; result = null }) { Text("Repetă") }
+            OutlinedButton(onClick = { comparing = false; failure = ""; result = null }) { Text(resources.getString(R.string.repeat_check)) }
         }
-        OutlinedButton(onClick = done, modifier = Modifier.fillMaxWidth()) { Text("Închide") }
+        OutlinedButton(onClick = done, modifier = Modifier.fillMaxWidth()) { Text(resources.getString(R.string.close)) }
     }
 }

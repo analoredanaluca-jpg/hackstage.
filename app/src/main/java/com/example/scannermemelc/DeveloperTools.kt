@@ -1,5 +1,6 @@
 package com.example.scannermemelc
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -23,7 +24,7 @@ import androidx.navigationevent.compose.rememberNavigationEventState
 @Composable
 internal fun ToolsButton(enabled: Boolean = true, onClick: () -> Unit) {
     FilledTonalButton(enabled = enabled, onClick = onClick, contentPadding = PaddingValues(horizontal = 14.dp)) {
-        Icon(Icons.Default.Settings, "Developer tools", Modifier.size(18.dp))
+        Icon(Icons.Default.Settings, null, Modifier.size(18.dp))
         Spacer(Modifier.width(6.dp))
         Text("Tools")
     }
@@ -36,6 +37,7 @@ internal fun GateAction(icon: ImageVector, title: String, subtitle: String, onCl
         onClick = onClick,
         shape = MaterialTheme.shapes.large,
         color = colors.surfaceContainer,
+        border = BorderStroke(1.dp, colors.outlineVariant),
         modifier = Modifier.fillMaxWidth()
     ) {
         Row(
@@ -48,8 +50,8 @@ internal fun GateAction(icon: ImageVector, title: String, subtitle: String, onCl
                 Icon(icon, null, tint = colors.onSecondaryContainer)
             }
             Column(Modifier.weight(1f)) {
-                Text(title, style = MaterialTheme.typography.titleMedium)
-                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
             }
             Icon(Icons.Default.ChevronRight, null, tint = colors.onSurfaceVariant)
         }

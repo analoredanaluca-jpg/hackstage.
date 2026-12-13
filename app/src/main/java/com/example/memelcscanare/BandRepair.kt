@@ -220,13 +220,16 @@ internal fun serviceBand(tag: Tag, server: String, approved: RepairPlan?, active
         val report = planRepair(binding, null, null, true)
         if (approved == null) return report
         if (!approved.format) return BandReport("Card format changed. Inspect again.")
-        requireNotNull(formatter).use {
-            it.connect()
+        val card = requireNotNull(formatter)
+        try {
+            card.connect()
             if (!active()) throw BandProblem("Interrupted. Inspect again.")
-            it.format(approved.replacement)
+            // Android exposes Ndef only after rediscovery, even if format() returns normally.
+            writeAndCheck({ card.format(approved.replacement) }, null, approved.replacement.toByteArray())
+        } finally {
+            runCatching { card.close() }
         }
-        // Android exposes Ndef only after rediscovering a freshly formatted tag.
-        return BandReport("Formatted. Lift the band and inspect it again to verify the ticket.")
+        return BandReport("Lift the band, choose Inspect again and tap the same band to verify the ticket.")
     }
     return ndef.use {
         it.connect()
@@ -234,8 +237,12 @@ internal fun serviceBand(tag: Tag, server: String, approved: RepairPlan?, active
         val report = planRepair(binding, current, it.maxSize, it.isWritable)
         if (approved == null || report.plan == null) return@use report
         if (approved != report.plan || !active()) return@use BandReport("Card data changed. Inspect again.")
-        it.writeNdefMessage(approved.replacement)
-        if (it.ndefMessage != approved.replacement) return@use BandReport("Verification failed. Inspect again before use.")
+        val verified = writeAndCheck(
+            write = { it.writeNdefMessage(approved.replacement) },
+            read = { it.ndefMessage?.toByteArray() },
+            expected = approved.replacement.toByteArray()
+        )
+        if (!verified) return@use BandReport("The ticket may already be on the band. Lift it and inspect again before use.")
         BandReport("RAW v2 restored and verified. Visits and extra fields preserved.\n" +
             localBandStatus(uid, approved.replacement), verified = true)
     }

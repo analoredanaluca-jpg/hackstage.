@@ -34,13 +34,14 @@ internal enum class ScannerDialog { Manual, Settings }
 internal fun ManualButton(onClick: () -> Unit) {
     OutlinedButton(
         onClick = onClick,
-        modifier = Modifier.widthIn(max = 440.dp).fillMaxWidth().heightIn(min = 50.dp),
+        modifier = Modifier.widthIn(max = 440.dp).fillMaxWidth().heightIn(min = 52.dp),
+        contentPadding = PaddingValues(horizontal = 8.dp),
         shape = RoundedCornerShape(16.dp),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
     ) {
         Icon(painterResource(R.drawable.ic_keyboard), null, Modifier.size(21.dp))
         Spacer(Modifier.width(10.dp))
-        Text(stringResource(R.string.manual), style = MaterialTheme.typography.titleMedium)
+        Text(stringResource(R.string.manual))
     }
 }
 
@@ -106,9 +107,9 @@ internal fun ScannerControls(
                     value = value, onValueChange = { value = it }, singleLine = true,
                     isError = value.isNotBlank() && !valid,
                     supportingText = when {
-                        settings && !valid -> ({ Text("Introdu o adresă fără cale, cu port opțional.") })
+                        settings && !valid -> ({ Text(stringResource(R.string.invalid_address)) })
                         settings && input != value -> ({ Text(input) })
-                        !settings && input.length > 128 -> ({ Text("Maximum 128 de caractere") })
+                        !settings && input.length > 128 -> ({ Text(stringResource(R.string.query_limit)) })
                         else -> null
                     },
                     modifier = Modifier.fillMaxWidth().focusRequester(focus),
@@ -167,7 +168,7 @@ internal fun ScannerControls(
                                 fontWeight = FontWeight.Medium
                             )
                             Text(
-                                "Server necesar: >= v${GateAppVersion.requiredServerVersion}",
+                                stringResource(R.string.requires_server, GateAppVersion.requiredServerVersion),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = colors.onSurfaceVariant
                             )
@@ -185,7 +186,7 @@ internal fun ScannerControls(
                                     )
                                     info.minGateVersion?.let { minGate ->
                                         Text(
-                                            "Gate minim server: >= v$minGate",
+                                            stringResource(R.string.requires_gate, minGate),
                                             style = MaterialTheme.typography.bodySmall,
                                             color = colors.onSurfaceVariant
                                         )
@@ -199,7 +200,7 @@ internal fun ScannerControls(
                                 )
                             } else {
                                 Text(
-                                    "Versiune server: netestată",
+                                    stringResource(R.string.untested_version),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = colors.onSurfaceVariant
                                 )

@@ -24,7 +24,9 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -32,7 +34,18 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Login
+import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.filled.Badge
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Nfc
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -41,6 +54,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -54,7 +68,6 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.painter.BitmapPainter
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
@@ -102,8 +115,8 @@ enum class ScanStatus(val description: Int) {
     val tint: Color
         @Composable get() = when (this) {
             Paused, Waiting, Disabled, Unavailable -> MaterialTheme.colorScheme.onSurfaceVariant
-            Success, Active -> ScanGreen
-            Loading -> MaterialTheme.colorScheme.primary
+            Active -> ScanGreen
+            Success, Loading -> MaterialTheme.colorScheme.primary
             else -> MaterialTheme.colorScheme.error
         }
 }
@@ -375,13 +388,13 @@ class MainActivity : ComponentActivity() {
                 val snapshot = withContext(Dispatchers.IO) { source.countsFor(holder.passId) }
                 if (confirmed == null && snapshot != null) counts = snapshot
             }
-            photoStatus = "Se încarcă fotografia…"
+            photoStatus = getString(R.string.loading_photo)
             val photos = loadPhotos(applicationContext, source.server, holder.passId, client = routes.client)
             photo = photos.ticket?.let { BitmapPainter(it.asImageBitmap()) }
             photoStatus = when {
                 photo != null -> ""
                 photos.failed -> photos.message
-                else -> "Fără fotografie"
+                else -> getString(R.string.no_photo)
             }
         }
     }
@@ -592,7 +605,7 @@ class MainActivity : ComponentActivity() {
                     val close = { if (!writing) { pauseScanning(); brandOpen = false; brandBit = null } }
                     androidx.compose.material3.AlertDialog(
                         onDismissRequest = close,
-                        title = { Text(brandBit?.let { "Writing brand #$it" } ?: "Brand scans") },
+                        title = { Text(brandBit?.let { "Writing brand #$it" } ?: stringResource(R.string.brand_scans)) },
                         text = {
                             if (brandBit == null) {
                                 Column {
@@ -644,15 +657,12 @@ class MainActivity : ComponentActivity() {
                     onRefresh = ::refresh,
                     syncLabel = syncLabel,
                     syncSummary = when {
-                        cachePaused -> when (online) {
-                            true -> "Online · Cache oprit"
-                            false -> "Offline · Cache oprit"
-                            null -> "Cache oprit"
-                        }
-                        online == false -> "Offline · ${cachedCount ?: 0} bilete"
-                        syncFailed -> "Sincronizare eșuată"
-                        cachedCount != null -> (if (online == true) "Online · " else "") + "$cachedCount bilete"
-                        else -> "Sincronizare…"
+                        cachePaused -> (online?.let { if (it) "Online · " else "Offline · " } ?: "") +
+                            stringResource(R.string.cache_off)
+                        online == false -> "Offline · " + stringResource(R.string.offline_count, cachedCount ?: 0)
+                        syncFailed -> stringResource(R.string.sync_error)
+                        cachedCount != null -> (if (online == true) "Online · " else "") + stringResource(R.string.offline_count, cachedCount ?: 0)
+                        else -> stringResource(R.string.sync_progress)
                     },
                     syncFailed = syncFailed && (online != false || cachedCount == null),
                     serverVersion = serverVersion,
@@ -719,17 +729,17 @@ fun TicketScreen(
     if (syncOpen) {
         androidx.compose.material3.AlertDialog(
             onDismissRequest = { syncOpen = false },
-            title = { Text("Sincronizare") },
+            title = { Text(stringResource(R.string.sync_title)) },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
                     SyncDetails(syncLabel, lastSync, pending, rejected, serverVersion)
                 }
             },
             confirmButton = {
-                Button(onClick = { syncOpen = false; onRefresh() }) { Text("Sincronizează acum") }
+                Button(onClick = { syncOpen = false; onRefresh() }) { Text(stringResource(R.string.sync_now)) }
             },
             dismissButton = {
-                androidx.compose.material3.TextButton(onClick = { syncOpen = false }) { Text("Închide") }
+                androidx.compose.material3.TextButton(onClick = { syncOpen = false }) { Text(stringResource(R.string.close)) }
             }
         )
     }
@@ -740,10 +750,12 @@ fun TicketScreen(
         val short = maxHeight < 400.dp
         val compact = maxHeight < 540.dp
         val active = holder != null && status == ScanStatus.Active
+        val scroll = key(holder?.passId, status) { rememberScrollState() }
         val manualOnly = status == ScanStatus.Unavailable
         val openManual = { onPauseScanner(); manual = true }
         Column(
-            Modifier.widthIn(max = 620.dp).fillMaxSize().padding(vertical = if (short) 2.dp else 8.dp),
+            Modifier.widthIn(max = 620.dp).fillMaxSize().verticalScroll(scroll)
+                .padding(vertical = if (short) 2.dp else 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(if (compact) 2.dp else 10.dp)
         ) {
@@ -760,144 +772,184 @@ fun TicketScreen(
                         modifier = Modifier.weight(1f),
                         contentPadding = PaddingValues(horizontal = 4.dp)
                     ) {
-                        Icon(Icons.Default.Sync, "Sincronizare", Modifier.size(18.dp))
+                        Icon(Icons.Default.Sync, stringResource(R.string.sync_title), Modifier.size(18.dp))
                         Spacer(Modifier.size(6.dp))
                         val mismatch = serverVersion?.isCompatible == false
-                        Text((if (pending + rejected > 0) "↑ $pending · ! $rejected   " else "") + syncSummary,
+                        val summary = when {
+                            rejected > 0 -> stringResource(R.string.sync_rejected, rejected)
+                            pending > 0 -> stringResource(R.string.sync_pending, pending)
+                            else -> syncSummary
+                        }
+                        Text(summary,
                             color = if (syncFailed || rejected > 0 || mismatch) colors.error else colors.primary,
                             maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                     }
                     ToolsButton(onClick = onTools, enabled = !counting)
                 }
             }
-            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                if (holder == null) {
-                    Column(
-                        Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 4.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        if (!short) {
-                            Icon(painterResource(R.drawable.ic_nfc), null,
-                                Modifier.size(if (compact) 72.dp else 112.dp)
-                                    .background(colors.primaryContainer, androidx.compose.foundation.shape.CircleShape)
-                                    .padding(if (compact) 16.dp else 24.dp), tint = colors.onPrimaryContainer)
-                            Text(stringResource(R.string.scan_ticket), style = MaterialTheme.typography.titleLarge)
+            Spacer(Modifier.weight(1f))
+            if (holder == null) {
+                Column(
+                    Modifier.fillMaxWidth().padding(vertical = if (short) 4.dp else 16.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    if (!short) {
+                        val symbol = when (status) {
+                            ScanStatus.Waiting -> Icons.Default.Nfc
+                            ScanStatus.Paused -> Icons.Default.Pause
+                            ScanStatus.Disabled, ScanStatus.Unavailable -> Icons.Default.Nfc
+                            ScanStatus.Loading -> Icons.Default.Sync
+                            else -> Icons.Default.Warning
                         }
-                        Text(stringResource(status.description), color = status.tint, textAlign = TextAlign.Center)
-                        if (status == ScanStatus.DamagedBand) {
-                            OutlinedButton(onClick = onRepair) { Text("Repair wristband") }
-                        }
-                        if (serverVersion?.isCompatible == false) {
-                            Text(serverVersion.summary, style = MaterialTheme.typography.labelMedium, color = colors.error)
-                        }
+                        Icon(symbol, null,
+                            Modifier.size(if (compact) 72.dp else 100.dp)
+                                .background(colors.primaryContainer, CircleShape)
+                                .padding(if (compact) 16.dp else 24.dp), tint = colors.onPrimaryContainer)
                     }
-                } else {
-                    Row(
-                        Modifier.fillMaxWidth().background(colors.surfaceContainer, MaterialTheme.shapes.large)
-                            .padding(if (compact) 8.dp else 16.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Box(Modifier.width(if (compact) 76.dp else 106.dp).heightIn(max = 146.dp)
-                            .aspectRatio(0.78f).clip(RoundedCornerShape(12.dp)).background(colors.surfaceVariant),
-                            contentAlignment = Alignment.Center) {
-                            if (photo != null) Image(photo, holder.name, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
-                            else Icon(painterResource(R.drawable.ic_photo), null)
-                        }
-                        Column(Modifier.weight(1f)) {
+                    Text(stringResource(status.description),
+                        style = if (compact) MaterialTheme.typography.titleMedium else MaterialTheme.typography.headlineSmall,
+                        color = if (status == ScanStatus.Waiting) colors.onBackground else status.tint,
+                        textAlign = TextAlign.Center)
+                    val hint = when (status) {
+                        ScanStatus.Waiting -> R.string.scan_hint
+                        ScanStatus.Paused -> R.string.pause_hint
+                        ScanStatus.Unavailable -> R.string.manual_hint
+                        else -> null
+                    }
+                    if (hint != null) Text(stringResource(hint), textAlign = TextAlign.Center, color = colors.onSurfaceVariant)
+                    if (status == ScanStatus.Loading) LinearProgressIndicator(Modifier.fillMaxWidth(0.65f))
+                    if (status == ScanStatus.DamagedBand) {
+                        OutlinedButton(onClick = onRepair) { Text("Repair wristband") }
+                    }
+                    if (serverVersion?.isCompatible == false) {
+                        Text(serverVersion.summary, style = MaterialTheme.typography.labelMedium, color = colors.error)
+                    }
+                }
+            } else {
+                val space = if (compact) 8.dp else 18.dp
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = MaterialTheme.shapes.large,
+                    border = BorderStroke(1.dp, colors.outlineVariant)
+                ) {
+                    Column(Modifier.padding(space), verticalArrangement = Arrangement.spacedBy(space)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Icon(when {
+                                active -> Icons.Default.CheckCircle
+                                status == ScanStatus.Success -> Icons.Default.Badge
+                                else -> Icons.Default.Warning
+                            }, null, tint = status.tint)
                             Text(stringResource(status.description), color = status.tint,
-                                style = MaterialTheme.typography.labelLarge)
-                            Text(holder.name, style = MaterialTheme.typography.titleMedium,
-                                maxLines = if (short) 1 else 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-                            Text(holder.passId + " · " + holder.ticketType, style = MaterialTheme.typography.bodySmall)
-                            if (active) Text("Azi · ↓ ${scanIn ?: "—"} in   ↑ ${scanOut ?: "—"} out",
-                                style = MaterialTheme.typography.labelMedium)
-                            if (!compact && photoStatus.isNotEmpty()) Text(photoStatus,
-                                style = MaterialTheme.typography.bodySmall, maxLines = 2)
+                                style = if (compact) MaterialTheme.typography.labelLarge else MaterialTheme.typography.titleLarge)
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Box(Modifier.width(if (compact) 60.dp else 112.dp).aspectRatio(0.8f)
+                                .clip(RoundedCornerShape(12.dp)).background(colors.surfaceVariant),
+                                contentAlignment = Alignment.Center) {
+                                if (photo != null) Image(photo, holder.name, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+                                else Icon(Icons.Default.Person, null, Modifier.size(if (compact) 36.dp else 64.dp),
+                                    tint = colors.onSurfaceVariant)
+                            }
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(holder.name, style = if (compact) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge)
+                                Text(holder.passId + " · " + holder.ticketType, style = MaterialTheme.typography.bodyMedium)
+                                if (active) Text(stringResource(R.string.counts_today, scanIn?.toString() ?: "—", scanOut?.toString() ?: "—"),
+                                    style = MaterialTheme.typography.labelMedium)
+                                if (!compact && photoStatus.isNotEmpty()) Text(photoStatus,
+                                    style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                            }
                         }
                     }
                 }
             }
+            if (faceVerified != null) {
+                val scoreText = faceScore?.let { " (${String.format(Locale.US, "%.2f", it)})" }.orEmpty()
+                Text(stringResource(if (faceVerified) R.string.face_matched else R.string.face_unconfirmed) + scoreText,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = if (faceVerified) ScanGreen else colors.error)
+            }
+            if (!short && onVerify != null) {
+                if (faceVerified == null && !compact) Text(stringResource(R.string.face_notice),
+                    style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                OutlinedButton(onClick = onVerify, enabled = !counting,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                    Text(stringResource(if (faceVerified == null) R.string.face_check else R.string.face_again))
+                }
+            } else if (active && onVerify == null && !compact) {
+                Text(stringResource(R.string.face_missing), style = MaterialTheme.typography.bodySmall,
+                    color = colors.onSurfaceVariant)
+            }
+            Spacer(Modifier.weight(1f))
             if (holder == null) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = onBrand, modifier = Modifier.weight(1f).heightIn(min = 50.dp),
-                        shape = RoundedCornerShape(16.dp)) { Text("Brand scans") }
+                    OutlinedButton(onClick = onBrand, modifier = Modifier.weight(1f).heightIn(min = 52.dp),
+                        shape = RoundedCornerShape(16.dp), contentPadding = PaddingValues(horizontal = 8.dp)) {
+                        Text(stringResource(R.string.brand_scans))
+                    }
                     if (!manualOnly) Box(Modifier.weight(1f)) { ManualButton(openManual) }
                 }
             }
             if (active) {
                 if (confirmed == null) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        GateButton(onClick = { onConfirm(holder, ScanDirection.IN) },
-                            modifier = Modifier.weight(1f).heightIn(min = 52.dp)) { Text("Scan in") }
-                        OutlinedButton(onClick = { onConfirm(holder, ScanDirection.OUT) },
-                            modifier = Modifier.weight(1f).heightIn(min = 52.dp)) { Text("Scan out") }
+                    if (!compact) Text(stringResource(R.string.scan_instruction),
+                        style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        for (direction in listOf(ScanDirection.IN, ScanDirection.OUT)) {
+                            val entry = direction == ScanDirection.IN
+                            Button(
+                                onClick = { onConfirm(holder, direction) },
+                                modifier = Modifier.weight(1f).heightIn(min = if (compact) 52.dp else 68.dp),
+                                contentPadding = PaddingValues(8.dp),
+                                shape = RoundedCornerShape(16.dp),
+                                colors = if (entry) ButtonDefaults.buttonColors() else
+                                    ButtonDefaults.buttonColors(containerColor = colors.secondary, contentColor = colors.onSecondary)
+                            ) {
+                                Icon(if (entry) Icons.AutoMirrored.Filled.Login else Icons.AutoMirrored.Filled.Logout, null)
+                                Spacer(Modifier.size(8.dp))
+                                Text(stringResource(if (entry) R.string.scan_in else R.string.scan_out),
+                                    style = MaterialTheme.typography.titleMedium)
+                            }
+                        }
                     }
                 } else {
-                    val action = if (confirmed == ScanDirection.IN) "Scan in" else "Scan out"
-                    val message = when {
-                        counting -> "Se salvează…"
-                        queued -> "Salvat local"
-                        scanIn != null -> "Confirmat"
-                        else -> "Neconfirmat · verifică sincronizarea"
-                    }
-                    Text("$action · $message", color = if (!counting && !queued && scanIn == null) colors.error else colors.primary)
-                }
-            }
-            if (!short) {
-                if (faceVerified != null) {
-                    val scoreText = faceScore?.let { " (${String.format(Locale.US, "%.2f", it)})" }.orEmpty()
-                    Text(
-                        text = (if (faceVerified) "Față verificată · Fețe similare" else "Potrivire neconfirmată") + scoreText,
-                        style = MaterialTheme.typography.labelLarge,
-                        color = if (faceVerified) ScanGreen else colors.error
-                    )
-                }
-                if (onVerify != null) {
-                    if (faceVerified == null && !compact) {
-                        Text(
-                            "Cu acordul persoanei, camera verifică automat fața.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = colors.onSurfaceVariant
-                        )
-                    }
-                    OutlinedButton(
-                        onClick = onVerify,
-                        enabled = !counting,
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                    ) {
-                        Text(if (faceVerified == null) "Verifică fața" else "Verifică fața din nou")
-                    }
-                } else if (active && !compact) {
-                    Text(
-                        "Verificare facială indisponibilă",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.onSurfaceVariant
-                    )
+                    val action = stringResource(if (confirmed == ScanDirection.IN) R.string.scan_in else R.string.scan_out)
+                    val message = stringResource(when {
+                        counting -> R.string.saving
+                        queued -> R.string.queued
+                        scanIn != null -> R.string.confirmed
+                        else -> R.string.unconfirmed
+                    })
+                    Text("$action · $message", style = MaterialTheme.typography.titleMedium,
+                        color = if (!counting && !queued && scanIn == null) colors.error else colors.primary)
                 }
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (short && onVerify != null) {
-                    androidx.compose.material3.TextButton(onClick = onVerify, modifier = Modifier.weight(1f)) {
-                        Text("Verifică fața")
+                    TextButton(onClick = onVerify, enabled = !counting, modifier = Modifier.weight(1f)) {
+                        Text(stringResource(R.string.face_check))
                     }
                 }
-                GateButton(
-                    onClick = when {
-                        manualOnly -> openManual
-                        status == ScanStatus.Waiting -> onPauseScanner
-                        else -> onNextTicket
-                    },
-                    enabled = !counting, modifier = Modifier.weight(1f).heightIn(min = 48.dp)
-                ) {
-                    Text(stringResource(when (status) {
-                        ScanStatus.Waiting -> R.string.pause_scanner
-                        ScanStatus.Paused -> R.string.start_scanner
-                        ScanStatus.Disabled -> R.string.nfc_settings
-                        ScanStatus.Unavailable -> R.string.manual
-                        else -> R.string.next_ticket
-                    }))
+                if (active && confirmed == null) {
+                    TextButton(onClick = onNextTicket, modifier = Modifier.weight(1f)) {
+                        Text(stringResource(R.string.skip_guest))
+                    }
+                } else if (status == ScanStatus.Waiting) {
+                    TextButton(onClick = onPauseScanner, modifier = Modifier.weight(1f)) {
+                        Text(stringResource(R.string.pause_scanner))
+                    }
+                } else {
+                    GateButton(
+                        onClick = if (manualOnly) openManual else onNextTicket,
+                        enabled = !counting, modifier = Modifier.weight(1f)
+                    ) {
+                        Text(stringResource(when (status) {
+                            ScanStatus.Paused -> R.string.start_scanner
+                            ScanStatus.Disabled -> R.string.nfc_settings
+                            ScanStatus.Unavailable -> R.string.manual
+                            else -> R.string.next_ticket
+                        }))
+                    }
                 }
             }
         }

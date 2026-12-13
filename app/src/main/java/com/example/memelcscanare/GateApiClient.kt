@@ -191,6 +191,7 @@ object GateApiClient {
             wristbandUid = returnedUid,
             nfcPayload = nfcPayload,
             bandDigest = response.optString("band_digest"),
+            rejected = isError && response.optInt("_http_status") in 400..499,
             message = message
         )
     }

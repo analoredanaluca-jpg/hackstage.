@@ -1,5 +1,6 @@
 package com.example.scannermemelc
 
+import androidx.test.platform.app.InstrumentationRegistry
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -11,6 +12,7 @@ import org.junit.Rule
 import org.junit.Test
 
 class DeveloperToolsTest {
+    private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
     @get:Rule val ui = createComposeRule()
 
     @Test fun serverEditingIsSeparateFromCacheAndRequiresSave() {
@@ -22,14 +24,14 @@ class DeveloperToolsTest {
             }
         }
         ui.onNodeWithText("Server settings").performClick()
-        ui.onNodeWithText("Șterge cache-ul de bilete").assertDoesNotExist()
+        ui.onNodeWithText(context.getString(R.string.clear_cache)).assertDoesNotExist()
         ui.onNode(hasSetTextAction()).performTextReplacement("http://host/path")
-        ui.onNodeWithText("Salvează").assertIsNotEnabled()
-        ui.onNodeWithText("Anulează").performClick()
+        ui.onNodeWithText(context.getString(R.string.save)).assertIsNotEnabled()
+        ui.onNodeWithText(context.getString(R.string.cancel)).performClick()
         ui.runOnIdle { assertEquals(emptyList<String>(), saved) }
         ui.onNodeWithText("Server settings").performClick()
         ui.onNode(hasSetTextAction()).performTextReplacement("127.0.0.1")
-        ui.onNodeWithText("Salvează").performClick()
+        ui.onNodeWithText(context.getString(R.string.save)).performClick()
         ui.runOnIdle { assertEquals(listOf("http://127.0.0.1:8000"), saved) }
     }
 
@@ -44,13 +46,13 @@ class DeveloperToolsTest {
                 }
             }
         }
-        ui.onNodeWithText("Șterge cache-ul de bilete").performScrollTo().performClick()
-        ui.onNodeWithText("Anulează").performClick()
+        ui.onNodeWithText(context.getString(R.string.clear_cache)).performScrollTo().performClick()
+        ui.onNodeWithText(context.getString(R.string.cancel)).performClick()
         ui.runOnIdle { assertEquals(0, actions) }
-        ui.onNodeWithText("Șterge cache-ul de bilete").performClick()
-        ui.onNodeWithText("Șterge").performClick()
-        ui.onNodeWithText("În așteptare: 2 · Respinse: 1").assertExists()
-        ui.onNodeWithText("Reia sincronizarea").performScrollTo().performClick()
+        ui.onNodeWithText(context.getString(R.string.clear_cache)).performClick()
+        ui.onNodeWithText(context.getString(R.string.clear_confirm)).performClick()
+        ui.onNodeWithText(context.getString(R.string.sync_queue, 2, 1)).assertExists()
+        ui.onNodeWithText(context.getString(R.string.cache_resume)).performScrollTo().performClick()
         ui.runOnIdle { assertEquals(2, actions) }
     }
 
@@ -64,10 +66,10 @@ class DeveloperToolsTest {
             }
         }
         ui.onNodeWithText("Repair wristband").assertDoesNotExist()
-        ui.onNodeWithText("Bilet următor").assertDoesNotExist()
-        ui.onNodeWithText("Cod manual").performClick()
+        ui.onNodeWithText(context.getString(R.string.next_ticket)).assertDoesNotExist()
+        ui.onNodeWithText(context.getString(R.string.manual)).performClick()
         ui.onNode(hasSetTextAction()).performTextInput("PASS-99")
-        ui.onNodeWithText("Verifică").performClick()
+        ui.onNodeWithText(context.getString(R.string.check)).performClick()
         ui.runOnIdle { status = ScanStatus.DamagedBand }
         ui.onNodeWithText("Repair wristband").performScrollTo().performClick()
         ui.runOnIdle { assertEquals(listOf("PASS-99", "repair"), actions) }
@@ -82,7 +84,7 @@ class DeveloperToolsTest {
             }
         }
         ui.onNodeWithText("Online").performClick()
-        ui.onNodeWithText("Închide").performClick()
+        ui.onNodeWithText(context.getString(R.string.close)).performClick()
         ui.runOnIdle { assertEquals(1, pauses) }
     }
 }
