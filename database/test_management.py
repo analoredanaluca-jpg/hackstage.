@@ -341,6 +341,32 @@ class ManagementTest(unittest.TestCase):
         self.assertEqual(self.ticket()["sponsor_bitmap"], 1)
         self.assertEqual(self.ticket("PASS-0002")["sponsor_bitmap"], 0)
 
+    def test_fresh_entry(self):
+        c = self.client
+        for _ in range(2):
+            self.assertEqual(c.post("/admin/seed", json={"count": 1, "stage": "FRESH"}).json()["added"], 1)
+        fresh = [t for t in c.get("/api/tickets").json() if t["status"] == "FRESH"]
+        self.assertEqual(len(fresh), 2)
+        t, other = fresh
+        self.assertFalse(t["cei_ref"] or t["has_thumbnail"] or t["has_fingerprint"] or t["scans_today"])
+        path = "/admin/tickets/" + t["pass_id"]
+        self.assertEqual(c.get(path + "/qr.png").status_code, 200)
+        self.assertFalse(c.post("/api/validate", json={"query": t["ticket_code"]}).json()["allowed"])
+        def register(code, doc):
+            return c.post("/api/tickets/register", json=dict(ticket_code=code, cei_ref=doc,
+                          full_name="Fresh Guest", dob="2000-01-01", tier="VIP"))
+        self.assertEqual(register(t["ticket_code"], "CEI-880001").status_code, 409)
+        result = register(t["ticket_code"], "NEW-01")
+        self.assertEqual(result.status_code, 200, result.text)
+        self.assertTrue(result.json()["claimed"])
+        self.assertEqual(result.json()["ticket"]["pass_id"], t["pass_id"])
+        self.assertTrue(c.post("/api/validate", json={"query": t["pass_id"]}).json()["allowed"])
+        self.assertTrue(register(t["ticket_code"], "NEW-01").json()["ok"])
+        self.assertEqual(register(t["ticket_code"], "NEW-02").status_code, 409)
+        self.assertEqual(c.delete(path + "?fresh_only=true").status_code, 409)
+        self.assertEqual(register(other["pass_id"], "NEW-01").status_code, 409)
+        self.assertEqual(self.ticket(other["pass_id"])["status"], "FRESH")
+
     def test_seed_and_edit(self):
         c = self.client
         self.assertEqual(c.get("/").status_code, 200)

@@ -1,11 +1,12 @@
 """Create repeatable, synthetic demo passes without editing existing passes."""
 import argparse
 import random
+import secrets
 import time
 
 from PIL import Image, ImageDraw
 
-from admission import bind_band, identifier_owner
+from admission import bind_band, create_ticket, identifier_owner
 from identity import encode_thumbnail, pack_int5
 from init_central_db import DB_PATH, calc_age_band, festival_day, migrate, transaction
 
@@ -24,6 +25,14 @@ def demo_avatar(index):
 def seed_demo(count=10, db_path=DB_PATH, *, stage="PRECHECKED"):
     if not 1 <= count <= 500:
         raise ValueError("Choose between 1 and 500 tickets.")
+    if stage == "FRESH":
+        with transaction(db_path) as conn:
+            for _ in range(count):
+                # Empty DOB and conservative age band until registration supplies an identity.
+                create_ticket(conn, name="Unassigned", dob="", age_band="UNDER_15",
+                              tier="GA", guardian=False, cei=None, status="FRESH",
+                              code="BP26-NEW-" + secrets.token_hex(8).upper(), device="SEED_SCRIPT")
+        return {"added": count, "skipped": 0}
     avatars = [demo_avatar(i) for i in range(min(count, len(COLORS)))]
     day = festival_day()
     added = 0

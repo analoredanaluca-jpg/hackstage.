@@ -50,6 +50,10 @@ to `.proxy` so that `.proxy/caddy.exe` exists. Append `--validate` to the proxy 
 
 ## Using the dashboard
 
+### Fresh QR tickets
+
+Choose **Seed data → Fresh · New attendee** to issue unassigned tickets. Each batch adds new codes. Open a Fresh ticket, generate its QR and scan it in **New attendee**. The first registration keeps the pass ID and code, attaches the document and moves the ticket to Prechecked. Existing named demo passes remain assigned.
+
 ### Attendee desk
 
 Open **Tickets → Add attendee**. Enter a full name and date of birth. GA is the default tier.

@@ -16,7 +16,7 @@ from typing import Literal
 import face
 
 from admin import router
-from admission import bind_band, create_ticket
+from admission import bind_band, check_identifier, create_ticket, record_event
 from init_central_db import (EVENT_ZONE, calc_age_band, festival_day, get_connection, mark_sponsor,
                              migrate, transaction)
 
@@ -411,6 +411,21 @@ def register_mock_ticket(req: RegisterMockTicketRequest):
                 "SELECT * FROM tickets WHERE UPPER(pass_id)=? OR UPPER(ticket_code)=?",
                 (code, code),
             ).fetchone()
+            if matched and matched["status"] == "FRESH":
+                check_identifier(conn, cei_clean)
+                claimed = conn.execute("""
+                    UPDATE tickets SET cei_ref=?, full_name=?, dob=?, age_band=?, tier=?,
+                        guardian_verified=?, status='PRECHECKED'
+                    WHERE pass_id=? AND status='FRESH' AND cei_ref IS NULL
+                      AND NOT EXISTS (SELECT 1 FROM wristbands WHERE pass_id=tickets.pass_id)
+                    RETURNING *
+                """, (cei_clean, name_clean, dob_clean, age_band, tier_clean,
+                      req.guardian_verified, matched["pass_id"])).fetchone()
+                if not claimed:
+                    raise HTTPException(409, "Ticket is no longer available")
+                record_event(conn, "TICKET_CLAIMED", claimed["pass_id"], req.device_id,
+                             {"from": "FRESH", "to": "PRECHECKED"})
+                return {"ok": True, "created": False, "claimed": True, "ticket": dict(claimed)}
             if matched:
                 if (matched["cei_ref"] or "").upper() != cei_clean:
                     raise HTTPException(409, "This ticket belongs to a different document")

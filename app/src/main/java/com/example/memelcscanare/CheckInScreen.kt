@@ -27,7 +27,13 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.ContainedLoadingIndicator
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
+import com.example.scannermemelc.ui.theme.GateButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -294,30 +300,27 @@ private fun IdleContent(
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Card(
-            colors = CardDefaults.cardColors(containerColor = colors.surface),
-            shape = RoundedCornerShape(20.dp)
+            colors = CardDefaults.cardColors(containerColor = colors.primaryContainer),
+            shape = RoundedCornerShape(32.dp)
         ) {
             Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Icon(Icons.Default.Badge, null, Modifier.size(36.dp), tint = colors.primary)
-                Text("Guest check-in", style = MaterialTheme.typography.titleLarge)
+                Icon(Icons.Default.Badge, null, Modifier.size(36.dp), tint = colors.onPrimaryContainer)
+                Text("Guest check-in", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
                 Text("Scan the printed ID lines, then hold the document against the phone.",
-                    style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
-                Button(onClick = onStartIdMrzScan, shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier.fillMaxWidth().height(54.dp)) {
+                    style = MaterialTheme.typography.bodyMedium, color = colors.onPrimaryContainer)
+                GateButton(onClick = onStartIdMrzScan,
+                    modifier = Modifier.fillMaxWidth()) {
                     Text("Scan ID", style = MaterialTheme.typography.titleMedium)
                 }
             }
         }
-        Card(
-            colors = CardDefaults.cardColors(containerColor = colors.surface),
-            shape = RoundedCornerShape(20.dp)
+        Column(
+            modifier = Modifier.fillMaxWidth().clip(MaterialTheme.shapes.extraLarge),
+            verticalArrangement = Arrangement.spacedBy(3.dp)
         ) {
             GateAction(Icons.Default.Nfc, "Wristband scanner", "Check a band or ticket", onOpenScanner)
-            HorizontalDivider(Modifier.padding(horizontal = 18.dp), color = colors.surfaceVariant)
             GateAction(Icons.Default.QrCodeScanner, "Register a guest", "Scan a new ticket QR code", onStartRegisterTicket)
-            HorizontalDivider(Modifier.padding(horizontal = 18.dp), color = colors.surfaceVariant)
             GateAction(Icons.Default.Search, "Ticket lookup", "Find a pass by code or ID", onStartManualLookup)
-            HorizontalDivider(Modifier.padding(horizontal = 18.dp), color = colors.surfaceVariant)
             GateAction(Icons.Default.Build, "Repair wristband", "Inspect or restore an NFC ticket", onRepair)
         }
         OutlinedButton(onClick = onStartDocumentCheck, shape = RoundedCornerShape(16.dp),
@@ -329,9 +332,14 @@ private fun IdleContent(
 
 @Composable
 private fun GateAction(icon: ImageVector, title: String, subtitle: String, onClick: () -> Unit) {
-    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(18.dp),
+    val colors = MaterialTheme.colorScheme
+    Row(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small)
+        .background(colors.surfaceContainer).clickable(onClick = onClick).padding(16.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-        Icon(icon, null, Modifier.size(26.dp), tint = MaterialTheme.colorScheme.primary)
+        Box(Modifier.size(44.dp).background(colors.secondaryContainer, CircleShape),
+            contentAlignment = Alignment.Center) {
+            Icon(icon, null, Modifier.size(24.dp), tint = colors.onSecondaryContainer)
+        }
         Column(Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.titleMedium)
             Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -497,6 +505,7 @@ private fun CeiNfcContent(
 }
 
 @Composable
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 private fun ValidateContent(
     isLoading: Boolean,
     ceiReadResult: CeiReadResult?,
@@ -515,7 +524,7 @@ private fun ValidateContent(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            CircularProgressIndicator()
+            ContainedLoadingIndicator()
             if (ceiReadResult != null) Text("ID check complete. You can lift the card.")
             Text("Checking ticket status…")
         }

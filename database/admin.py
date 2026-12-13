@@ -35,7 +35,7 @@ COLUMNS = {"thumbnail": "thumbnail_jxl", "fingerprint": "face_int5"}
 
 class Demo(BaseModel):
     count: int = Field(ge=1, le=500)
-    stage: Literal["MIXED", "REGISTERED", "PRECHECKED", "CHECKED_IN"] = "PRECHECKED"
+    stage: Literal["FRESH", "MIXED", "REGISTERED", "PRECHECKED", "CHECKED_IN"] = "PRECHECKED"
 
 
 @router.post("/seed")
@@ -184,6 +184,8 @@ def edit_ticket(pass_id: str, data: TicketEdit):
         """, (pass_id,)).fetchone()
         if not current:
             raise HTTPException(404, "Unknown pass.")
+        if current["status"] == "FRESH":
+            raise HTTPException(409, "Register this fresh ticket through New attendee first.")
         if data.expected_status and data.expected_status != current["status"]:
             raise HTTPException(409, "Ticket status changed. Refresh and try again.")
         bound = current["band_state"] is not None
@@ -218,11 +220,13 @@ def edit_ticket(pass_id: str, data: TicketEdit):
 
 
 @router.delete("/tickets/{pass_id}")
-def delete_ticket(pass_id: str, expected_created_at: int | None = None):
+def delete_ticket(pass_id: str, expected_created_at: int | None = None, fresh_only: bool = False):
     with transaction() as conn:
-        row = conn.execute("SELECT created_at FROM tickets WHERE pass_id=?", (pass_id,)).fetchone()
+        row = conn.execute("SELECT created_at, status FROM tickets WHERE pass_id=?", (pass_id,)).fetchone()
         if not row:
             raise HTTPException(404, "Unknown pass.")
+        if fresh_only and row["status"] != "FRESH":
+            raise HTTPException(409, "This ticket has already been claimed.")
         if expected_created_at is not None and row["created_at"] != expected_created_at:
             raise HTTPException(409, "Ticket changed. Refresh the dashboard and try again.")
         # Retain event ordering without retaining the linked profile or payload.

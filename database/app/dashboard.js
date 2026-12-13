@@ -24,7 +24,7 @@ function icon(name) {
 }
 document.querySelectorAll("[data-icon]").forEach(i => i.outerHTML=icon(i.dataset.icon));
 const stages = { REGISTERED:"Registered", PRECHECKED:"Prechecked", CHECKED_IN:"Checked in" };
-const statuses = { ...stages, BLOCKED:"Blocked", REFUNDED:"Refunded" };
+const statuses = { FRESH:"Fresh", ...stages, BLOCKED:"Blocked", REFUNDED:"Refunded" };
 const tiers = { GA:"GA", VIP:"VIP", BACKSTAGE:"Backstage" };
 const dialog = $("dialog"), notice = $("#notice"), search = $("#query");
 const zone = "Europe/Bucharest";
@@ -237,16 +237,22 @@ function simpleForm(title,html,label,save) {
   });
 }
 $("#seed").onclick=()=>simpleForm("Seed demo tickets",`
-  <p>Create synthetic passes with sample JPEG XL avatars, random INT5 values, scan counts and sponsor visits.</p>
-  <label>Number of demo passes<input type="number" name="count" value="10" min="1" max="500" required></label>
-  <label>Admission status<select name="stage">${options({MIXED:"Mix of all three stages",...stages})}</select></label>
-  <p>Checked-in attendees get active demo wristbands.</p>
-  <p>Starts at DEMO-0001. Existing passes and edits are preserved.</p>`,"Seed data",async data=>{
+  <label>Number of tickets<input type="number" name="count" value="10" min="1" max="500" required></label>
+  <label>Ticket type<select name="stage">${options({FRESH:"Fresh · New attendee",MIXED:"Mix of all three stages",...stages})}</select></label>
+  <p>Fresh creates new, unassigned QR tickets every time. Scan one in New attendee to link the first document.</p>
+  <p>Other types create sample attendees starting at DEMO-0001. Existing tickets are preserved.</p>`,"Seed data",async data=>{
     const r=await request("/admin/seed","POST",{count:Number(data.count),stage:data.stage});
+    if(data.stage==="FRESH") {
+      page="Tickets";
+      document.querySelector('[data-page="Tickets"]').click();
+      $("#status").value="FRESH";
+      return `Added ${r.added} fresh tickets. Open one to generate its QR.`;
+    }
     return `Added ${r.added} demo passes. Skipped ${r.skipped} existing passes.`;
   });
 function attendeeFields(ticket) {
   const choices={...statuses};
+  delete choices.FRESH;
   if(ticket.wristband_uid) {
     delete choices.REGISTERED;
     delete choices.PRECHECKED;
@@ -376,6 +382,34 @@ function ticketDetail(t,advance=false) {
       <textarea id="values" aria-label="Fingerprint values" rows="3" placeholder="Paste 512 integers from -16 to 15 as JSON, CSV or plain text"></textarea>
       ${artifactControls("fingerprint",t.has_fingerprint)}
     </div>`);
+  $("#generateQR").onclick=run(async()=>{
+    const panel=$("#ticketQR");
+    const data=await request(base+"/qr.png","GET",null,true);
+    if(!panel.isConnected) return;
+    qrURL=URL.createObjectURL(data);
+    panel.querySelector("img").src=qrURL;
+    panel.querySelector("a").href=qrURL;
+    panel.hidden=false;
+    $("#generateQR").hidden=true;
+  });
+  if(t.status==="FRESH") {
+    const form=$("#edit");
+    form.innerHTML=`<p>Unassigned · Scan this QR in New attendee to register the guest.</p>
+      <button type="button" class="danger" id="deleteUser">Remove fresh ticket</button>`;
+    while(form.nextElementSibling) form.nextElementSibling.remove();
+    $("#deleteUser").onclick=run(async()=>{
+      if(!confirm("Remove this unassigned ticket?")) return;
+      await request(base+"?expected_created_at="+t.created_at+"&fresh_only=true","DELETE");
+      dialog.close();
+      await refresh();
+    });
+    updateDetail=()=>{
+      const current=tickets.find(row=>row.pass_id===t.pass_id);
+      if(!current) dialog.close();
+      else if(current.status!=="FRESH") ticketDetail(current);
+    };
+    return;
+  }
   const sponsorNames=sponsors.map(s=>[s.bit,s.name]);
   updateDetail=()=>{
     const current=tickets.find(row=>row.pass_id===t.pass_id);
@@ -430,16 +464,6 @@ function ticketDetail(t,advance=false) {
     showEdit();
     updateDetail();
     notify(`${t.full_name} · ${statuses[t.status]} saved.`);
-  });
-  $("#generateQR").onclick=run(async()=>{
-    const panel=$("#ticketQR");
-    const data=await request(base+"/qr.png","GET",null,true);
-    if(!panel.isConnected) return;
-    qrURL=URL.createObjectURL(data);
-    panel.querySelector("img").src=qrURL;
-    panel.querySelector("a").href=qrURL;
-    panel.hidden=false;
-    $("#generateQR").hidden=true;
   });
   $("#validate").onclick=run(async()=>{
     const r=await request("/api/validate","POST",{query:t.pass_id});

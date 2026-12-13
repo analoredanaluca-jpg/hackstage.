@@ -26,6 +26,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.lifecycleScope
 import com.example.scannermemelc.DEFAULT_SERVER
 import com.example.scannermemelc.ui.theme.ScanGreen
+import com.example.scannermemelc.ui.theme.GateButton
 import com.example.scannermemelc.ui.theme.ScannerMemelcTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -84,7 +85,7 @@ class BandRepairActivity : ComponentActivity() {
                         }
                         if (!waiting && !busy) {
                             if (plan != null) {
-                                Button(onClick = { arm(plan) }, modifier = Modifier.fillMaxWidth().height(54.dp)) {
+                                GateButton(onClick = { arm(plan) }, modifier = Modifier.fillMaxWidth()) {
                                     Text("Confirm repair")
                                 }
                             }

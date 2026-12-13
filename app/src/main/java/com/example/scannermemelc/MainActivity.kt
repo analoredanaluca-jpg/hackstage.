@@ -66,6 +66,7 @@ import kotlinx.coroutines.delay
 import android.os.SystemClock
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
+import com.example.scannermemelc.ui.theme.GateButton
 import com.example.scannermemelc.ui.theme.ScannerMemelcTheme
 
 private val sampleTicket = TicketHolder("Mihail Eminovici", "PASS-0001", "Standard (demo)")
@@ -587,12 +588,18 @@ fun TicketScreen(
                     .verticalScroll(rememberScrollState()).padding(vertical = 32.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Icon(
-                    painter = painterResource(R.drawable.ic_nfc),
-                    contentDescription = stringResource(status.description),
-                    modifier = Modifier.size(58.dp),
-                    tint = status.tint
-                )
+                Box(
+                    Modifier.size(92.dp, 72.dp).background(status.tint.copy(alpha = 0.12f),
+                        if (status == ScanStatus.Waiting) RoundedCornerShape(50) else MaterialTheme.shapes.large),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_nfc),
+                        contentDescription = stringResource(status.description),
+                        modifier = Modifier.size(48.dp),
+                        tint = status.tint
+                    )
+                }
                 Spacer(Modifier.height(16.dp))
                 Text(stringResource(R.string.scan_ticket), color = colors.onBackground,
                     style = MaterialTheme.typography.headlineSmall)
@@ -609,7 +616,7 @@ fun TicketScreen(
                 Spacer(Modifier.height(8.dp))
     
                 Column(
-                    Modifier.fillMaxWidth().background(colors.surface, RoundedCornerShape(20.dp))
+                    Modifier.fillMaxWidth().background(colors.surfaceContainer, MaterialTheme.shapes.extraLarge)
                         .padding(16.dp)
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(18.dp)) {
@@ -644,7 +651,7 @@ fun TicketScreen(
                     if (onVerify != null) {
                         Text("Cu acordul persoanei, camera verifică automat fața.",
                             style = MaterialTheme.typography.bodySmall)
-                        Button(onClick = onVerify, enabled = !counting, modifier = Modifier.fillMaxWidth()) {
+                        GateButton(onClick = onVerify, enabled = !counting, modifier = Modifier.fillMaxWidth()) {
                             Text("Verifică fața")
                         }
                     } else if (status == ScanStatus.Active) {
@@ -663,9 +670,8 @@ fun TicketScreen(
         }
         Button(onClick = onBrand) { Text("Brand scans") }
         ManualButton { onPauseScanner(); dialog = ScannerDialog.Manual }
-        Button(
+        GateButton(
             onClick = if (status == ScanStatus.Waiting) onPauseScanner else onNextTicket,
-            shape = RoundedCornerShape(16.dp),
             modifier = Modifier.widthIn(max = 440.dp).fillMaxWidth().padding(vertical = 16.dp)
                 .heightIn(min = 54.dp)
         ) {
